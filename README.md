@@ -39,8 +39,10 @@ use (Codex), and how full its context window is. No financial cost is shown.
   simulating traffic.
 - **Files panel**: a lazy file tree of the focused pane's folder, with git
   status marks and a read-only preview.
-- **Simulator tab**: a live mirror of the booted simulator's screen, refreshed
-  about once a second. It never sends taps or keys. macOS with Xcode only.
+- **Simulator tab**: the booted simulator's screen, streamed through `serve-sim`, and
+  interactive: taps, swipes, typing and the Home, Lock, Volume and Rotate buttons work in
+  the panel. An iPhone shows inside its real device frame, generated at runtime from your
+  own Xcode (no Apple image in the repo). macOS with Xcode only.
 - **Files**, **Metrics**, **Flow** and **Simulator** buttons in the tab bar open the side panel. Each
   space remembers which one was open.
 
@@ -55,7 +57,9 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/col
 To install it by hand:
 
 1. Copy `layouts/brutal-metrics.json` to `~/.config/herdr-app/layouts/`.
-2. Copy the six folders in `mods/` (`agent-metrics`, `agents-metrics`, `tabs-metrics`, `files-metrics`, `agent-flow`, `sim-preview`) to `~/.config/herdr-app/mods/`.
+2. Copy the seven folders in `mods/` (`agent-metrics`, `agents-metrics`, `tabs-metrics`,
+   `files-metrics`, `agent-flow`, `sim-preview`, `sim-preview-screen`) to
+   `~/.config/herdr-app/mods/`.
 3. Switch to the layout with `ctrl-shift-l`, or run
    `herdr-app do layout.switch '{"name":"brutal-metrics"}'`.
 
@@ -188,6 +192,10 @@ Your own layout stays as it is. Press `ctrl-shift-l` to switch back.
   (including with `notes = false` in hc's config). A tag pasted by hand counts
   as a message. A message sent while the receiver is busy shows up when the
   receiver takes it in.
+- The **Simulator tab** is a copy of Herdr's `over9k-preview` mod (Apache-2.0, see
+  `mods/sim-preview/LICENSE-herdr.txt`); its streaming comes from
+  [Herdr Simulator](https://github.com/alok-debnath/herdr-simulator) (MIT, see
+  `mods/sim-preview/LICENSE-herdr-simulator.txt`).
 
 See [RECIPE.md](RECIPE.md) for the full spec, which an agent can use to
 rebuild the layout from scratch.
