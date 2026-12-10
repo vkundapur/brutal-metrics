@@ -148,6 +148,13 @@
                       "content": {
                         "mod": "agent-flow"
                       }
+                    },
+                    {
+                      "id": "simulator",
+                      "type": "block",
+                      "content": {
+                        "mod": "sim-preview"
+                      }
                     }
                   ],
                   "active": "files"

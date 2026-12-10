@@ -2,5 +2,8 @@
 mods/*/gpui-kit.d.ts
 mods/*/jsconfig.json
 
+# The Simulator panel's live frame (and the temp it is renamed from): written about once a second
+mods/sim-preview/frame.png*
+
 # Python caches
 __pycache__/
