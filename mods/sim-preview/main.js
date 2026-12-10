@@ -136,7 +136,9 @@ export default class Simulator extends View {
       .child(div().text_center().text_size(12.5).text_color(t.muted).child(text))
       .when(Boolean(retry), (el) => el.child(h_flex().id("sim-retry").h(26).px(12).rounded(6).border_1().border_color(t.border).bg(t.surface)
         .cursor_pointer().text_size(12).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.error = null; cx.notify(); cx.spawn((cx) => this.capture(cx)); }).child("RETRY")));
+        // Clears the error only: the capture loop takes the next frame, with its visibility check and 1 s gap.
+        // frameUdid cleared too: until a new frame lands the panel says Connecting, not the stale picture.
+        .on_click((_e, cx) => { this.error = null; this.frameUdid = null; cx.notify(); }).child("RETRY")));
   }
 
   picker(t) {
