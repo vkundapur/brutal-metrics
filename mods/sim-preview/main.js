@@ -1,4 +1,5 @@
 // Modified for brutal-metrics (2026-12-10): paths, shared keys and the pane marker renamed from over9k-preview.
+// Modified for brutal-metrics (2026-12-10): the iPhone's own frame from Xcode, drawn around the stream.
 // The Simulator panel: what you're building, live, beside the panes. Two
 // sources, picked at the left of its bar:
 //   Web: a page (your dev server, usually) in a headless Chrome of its own
@@ -29,6 +30,7 @@ import { writeFile } from "fs/promises";
 import { Buffer } from "buffer";
 import { WebSession, address, shortAddress, keyFields, devServers } from "./web.js";
 import { PLATFORMS, platformOf, listDevices, headerEnd, imageAspect } from "./devices.js";
+import { frameLayout } from "./frames.js";
 import { serveSim, keyUsages, touchEdge } from "./serve-sim.js";
 
 const RING = 10;
@@ -38,6 +40,10 @@ const RELOAD_MS = 140;
 // after its last write at the soonest, well after it stopped being on show.
 const FRAME_MS = 30;
 const frameFiles = (set) => Array.from({ length: RING }, (_, i) => `mods/sim-preview-screen/${set}-${i}.jpg`);
+// The device body from Xcode, written once per iPhone and shown behind the stream.
+const chromeFile = (id) => `mods/sim-preview-screen/chrome-${id}.png`;
+// Frame descriptors already fetched, by device id: one fetch per device, not per stream.
+const chromes = new Map();
 const STATE = "sim-preview";
 // Each view's tab in the preview's browser, so a tab left behind is closed.
 const TABS = "sim-preview.tabs";
@@ -107,6 +113,20 @@ function claimPaneSlot() {
       return `pane-${i}`;
     }
   }
+}
+
+// The device's frame from the helper, from its descriptor to its PNG on disk:
+// null for Android and for an Apple device whose helper has no chrome for it.
+async function fetchChrome(device, base) {
+  if (device.platform !== "ios") return null;
+  const api = await (await fetch(`${base}/grid/api`)).json();
+  const chrome = api.devices?.find((d) => d.udid === device.id)?.chrome ?? null;
+  if (!chrome?.identifier || !chrome.compositeImage) return null;
+  const query = `chrome=${encodeURIComponent(chrome.identifier)}&image=${encodeURIComponent(chrome.compositeImage)}`;
+  const res = await fetch(`${base}/grid/api/devicekit-chrome?${query}`);
+  if (!res.ok) return null;
+  await writeFile(`${appHome()}/${chromeFile(chrome.identifier)}`, Buffer.from(await res.arrayBuffer()));
+  return chrome;
 }
 
 // Base64 to bytes: Buffer's, else by hand.
@@ -201,6 +221,7 @@ export default class Preview extends View {
     this.repairing = null;
     this.session = null;
     this.socket = null;
+    this.chrome = null; // the descriptor of the frame drawn around the stream, when there is one
     this.volume = null; // { level, max } of the media volume, when readable (Android)
 
     // The tab and space on show when the full view opened: another one means
@@ -517,8 +538,25 @@ export default class Preview extends View {
   async release(kill = false) {
     const session = this.session;
     this.session = null;
+    this.chrome = null;
     session?.input.close();
     if (session?.device.platform === "ios" && (session.owned || kill)) await serveSim(["--kill", session.device.id]).catch(() => {});
+  }
+
+  // The iPhone's own frame from Xcode, fetched once per device after its helper
+  // starts: its descriptor from /grid/api, then its PNG, written once for image()
+  // to show. Any of that failing leaves the thin bezel; the stream waits for none
+  // of it.
+  async loadChrome(device, session, cx) {
+    try {
+      const chrome = chromes.has(device.id) ? chromes.get(device.id) : await fetchChrome(device, session.base);
+      if (chrome) chromes.set(device.id, chrome);
+      if (this.session !== session) return;
+      this.chrome = chrome;
+      cx.notify();
+    } catch {
+      // The thin bezel stays, and the next turn tries again.
+    }
   }
 
   // The device to show: the picked one, else the first booted one.
@@ -601,6 +639,7 @@ export default class Preview extends View {
         this.session = await platform.start(device);
       }
       this.paused = false;
+      this.loadChrome(device, this.session, cx);
       this.readVolume(cx);
       await this.stream(cx);
     } catch (e) {
@@ -728,6 +767,17 @@ export default class Preview extends View {
     const steps = Math.trunc(this.wheel.acc / 20);
     this.wheel.acc -= steps * 20;
     return steps;
+  }
+
+  // The stream inside the iPhone's own frame from Xcode: the PNG of the whole
+  // device behind, the stream in its screen opening, corners from screenRadius.
+  framedScreen(layout) {
+    const f = layout.frame, s = layout.screen;
+    const w = Math.round(f.width), h = Math.round(f.height);
+    return div().relative().w(w).h(h)
+      .child(image(chromeFile(this.chrome.identifier)).w(w).h(h))
+      .child(div().absolute().top(Math.round(s.y)).left(Math.round(s.x))
+        .child(this.deviceScreen(Math.round(s.width), Math.round(s.height), Math.round(layout.radius))));
   }
 
   // Press, drag and release are one finger, as in Maestro's device view.
@@ -965,16 +1015,20 @@ export default class Preview extends View {
     } else {
       const maxH = this.size.height - this.barHeight() - 2 * PAD - GAP - 2 * BEZEL - 2;
       const maxW = this.size.width - 2 * PAD - 2 * BEZEL - 2;
+      // The whole frame from Xcode fits the panel; without one, the thin bezel does.
+      const layout = frameLayout(this.chrome, maxW, maxH);
       const screenH = Math.max(120, Math.min(maxH, maxW / this.aspect));
       const screenW = Math.round(screenH * this.aspect);
       // Corners from the short side, so a landscape screen keeps the phone's corners.
       const radius = Math.round(Math.min(screenW, screenH) * 0.13);
       const inner = note == null
-        ? this.deviceScreen(screenW, screenH, radius)
+        ? layout ? this.framedScreen(layout) : this.deviceScreen(screenW, screenH, radius)
         : v_flex().w(screenW).h(screenH).rounded(radius).bg("#000000").items_center().justify_center().p(24)
             .child(div().text_center().text_size(12).text_color(t.dim).child(note));
-      screen = v_flex().flex_1().min_h(0).items_center().justify_center()
-        .child(div().p(BEZEL).rounded(radius + BEZEL).bg("#1c1c1e").border(1).border_color("#3a3a3c").child(inner));
+      const body = layout && note == null
+        ? inner
+        : div().p(BEZEL).rounded(radius + BEZEL).bg("#1c1c1e").border(1).border_color("#3a3a3c").child(inner);
+      screen = v_flex().flex_1().min_h(0).items_center().justify_center().child(body);
     }
 
     // Side or full, and close: only where the layout has both places.
