@@ -1,8 +1,9 @@
+// Modified for brutal-metrics (2026-12-10): JSON reply parsing and drag-move coalescing.
 // From Herdr Simulator (github.com/alok-debnath/herdr-simulator, a fork of wobsoriano/herdr-sim),
 // MIT: see LICENSE-herdr-simulator.txt.
 import { exec } from "herdr";
 import { WebSocket } from "websocket";
-import { streamUrlOf, replyJson } from "./helper-reply.js";
+import { streamUrlOf, replyJson, writeQueue } from "./helper-reply.js";
 
 // Run through an interactive login shell so npx resolves the same node the
 // person's terminals do; the login-only PATH can point at a different one.
@@ -89,17 +90,15 @@ export class Input {
     this.base = base;
     this.socket = null;
     this.closed = false;
-    this.queue = Promise.resolve();
+    this.queue = writeQueue((bytes) => this.write(bytes, true), (e) => console.log(`serve-sim input: ${e.message ?? e}`));
     this.send(null);
   }
 
   // Writes go out one at a time, in order; a dropped socket reconnects once.
   // Input is fire-and-forget, so a failure is logged rather than thrown.
-  send(tag, body) {
-    this.queue = this.queue
-      .then(() => this.write(tag == null ? null : frame(tag, body), true))
-      .catch((e) => console.log(`serve-sim input: ${e.message ?? e}`));
-    return this.queue;
+  // `latest`: only the newest of these still waiting is sent (drag moves).
+  send(tag, body, latest = false) {
+    return this.queue(tag == null ? null : frame(tag, body), latest);
   }
 
   async write(bytes, retry) {
@@ -126,7 +125,7 @@ export class Input {
 
   // A gesture keeps the edge its first touch had.
   touch(type, p, edge = 0) {
-    return this.send(TAG.touch, edge ? { type, x: p.x, y: p.y, edge } : { type, x: p.x, y: p.y });
+    return this.send(TAG.touch, edge ? { type, x: p.x, y: p.y, edge } : { type, x: p.x, y: p.y }, type === "move");
   }
 
   button(button) {

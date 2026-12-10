@@ -14,3 +14,24 @@ export function replyJson(stdout) {
   const clean = stdout.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, "");
   return clean.trim().split("\n").findLast((line) => line.startsWith("{")) ?? "{}";
 }
+
+// Runs writes one at a time, in order. A write marked `latest` that has not
+// started yet is replaced by the next one, so a drag sends its newest point
+// instead of queueing every mouse move behind a slow socket.
+export function writeQueue(write, onError = () => {}) {
+  let tail = Promise.resolve();
+  let waiting = null; // the `latest` write still queued, whose payload can be replaced
+  return (payload, latest = false) => {
+    if (latest && waiting) {
+      waiting.payload = payload;
+      return tail;
+    }
+    const slot = { payload };
+    if (latest) waiting = slot;
+    tail = tail.then(() => {
+      if (waiting === slot) waiting = null;
+      return write(slot.payload);
+    }).catch(onError);
+    return tail;
+  };
+}

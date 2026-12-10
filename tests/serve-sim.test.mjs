@@ -26,3 +26,23 @@ test("the helper's JSON is found behind the login shell's terminal escapes", () 
   assert.equal(H.replyJson(stdout), json);
   assert.equal(H.replyJson("no json here\n"), "{}");
 });
+
+test("a drag sends only the newest move while a write is in flight", async () => {
+  // serve-sim's socket takes ~40 ms a write; queueing every mouse move left a swipe
+  // 1-1.5 s behind the hand. Begin and end must still go out, in order.
+  const sent = [];
+  const send = H.writeQueue(async (p) => { sent.push(p); await new Promise((r) => setTimeout(r, 20)); });
+  send("begin");
+  for (let i = 1; i <= 10; i++) send(`move${i}`, true);
+  await send("end");
+  assert.deepEqual(sent, ["begin", "move10", "end"]);
+});
+
+test("a failed write does not stop the ones after it", async () => {
+  const sent = [], errors = [];
+  const send = H.writeQueue(async (p) => { if (p === "bad") throw new Error("x"); sent.push(p); }, (e) => errors.push(e.message));
+  send("bad");
+  await send("ok");
+  assert.deepEqual(sent, ["ok"]);
+  assert.deepEqual(errors, ["x"]);
+});
