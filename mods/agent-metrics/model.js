@@ -34,10 +34,13 @@ export const COST_TIP = "API-equivalent cost at Anthropic list prices, not what 
 export const WARN = 0.6, HIGH = 0.8;
 // Context window: Claude Code reports no limit, so infer it (over 200k means the 1M window).
 export const windowOf = (ctx) => (ctx > 200_000 ? 1_000_000 : 200_000);
-// A session's window: Codex reports its own; Claude's is inferred from the context size.
-export const winOf = (s) => s?.window || windowOf(s?.ctx ?? 0);
-// Which agent a session or a terminal is: "claude", "codex", "grok", or null when the terminal doesn't say.
-export const kindOfApp = (app) => (/codex/i.test(app ?? "") ? "codex" : /claude/i.test(app ?? "") ? "claude" : /grok/i.test(app ?? "") ? "grok" : /antigravity|^agy$/i.test(app ?? "") ? "antigravity" : null);
+// A session's window: Codex reports its own; Claude's is inferred from the context size; pi reports its own only
+// for models listed in its models.json, so a missing window means unknown — the panel shows the context size
+// without a limit.
+export const winOf = (s) => (s?.agent === "pi" && !s.window ? null : s?.window || windowOf(s?.ctx ?? 0));
+// Which agent a session or a terminal is: "claude", "codex", "grok", "pi", or null when the terminal doesn't say.
+// pi matches the whole name only, so an app called `api` or `copilot` is not read as pi.
+export const kindOfApp = (app) => (/codex/i.test(app ?? "") ? "codex" : /claude/i.test(app ?? "") ? "claude" : /grok/i.test(app ?? "") ? "grok" : /antigravity|^agy$/i.test(app ?? "") ? "antigravity" : /^pi$/i.test(app ?? "") ? "pi" : null);
 // How an agent kind is shown: its name (tooltip) and logo (the SVGs Herdr ships in ~/.config/herdr-app/icons).
 // `tint` is a color for a one-color logo drawn with currentColor; a logo with its own colors has none.
 export const KINDS = {
@@ -45,6 +48,7 @@ export const KINDS = {
   codex: { name: "Codex", icon: "mods/agent-metrics/kind-codex.svg", tint: "#e8eef2" },
   grok: { name: "Grok Build", icon: "mods/agent-metrics/kind-grok.svg", tint: "#adc1cc" },
   antigravity: { name: "Antigravity", icon: "mods/agent-metrics/kind-antigravity.svg", tint: null },
+  pi: { name: "pi", icon: "mods/agent-metrics/kind-pi.svg", tint: null },
 };
 export const kindInfo = (kind) => KINDS[kind] ?? null;
 export const isCodex = (s) => s?.agent === "codex";
@@ -91,7 +95,10 @@ export function sessionCost(s) {
   return (s.agent ?? "claude") === "claude" ? costOf(s.by_model) : null;
 }
 export const moneyOf = (usd, estimated) => (estimated ? "~" : "") + money(usd);
+export const AGENT_COST_TIP = "Cost reported by the agent";
 export const costTip = (estimated) => COST_TIP + (estimated ? ". Estimated: a model here has no list price in the table, so its family's price is used" : "");
+// Only pi and Grok sessions carry cost_usd (their own figure); Claude is priced from the table.
+export const costTipOf = (s, estimated) => (s?.cost_usd != null ? AGENT_COST_TIP : costTip(estimated));
 
 // A Windows path as WSL sees it (C:\Users\you -> /mnt/c/Users/you); other paths unchanged.
 export function wslPath(p) {
@@ -101,6 +108,7 @@ export function wslPath(p) {
 
 // ~N turns until the window is full, from the average growth of the last turns (null when not growing).
 export function turnsLeft(s) {
+  if (winOf(s) === null) return null;
   const h = s?.hist ?? [], d = [];
   for (let i = 1; i < h.length; i++) if (h[i] > h[i - 1]) d.push(h[i] - h[i - 1]);
   if (d.length < 2) return null;
@@ -116,9 +124,10 @@ export const normPath = (p) => (p ?? "").replaceAll("\\", "/").replace(/^\/\/wsl
 
 // Pairs terminals with collector sessions. Pure: everything it needs about the terminals is passed in.
 //   sessions: the collector's list; list: [{ address, depth }]; created: address -> created_ms;
-//   titleOf(address): the terminal's title; folderOf(address): its normalized folder; kinds: address -> "claude" | "codex".
+//   titleOf(address): the terminal's title; folderOf(address): its normalized folder; kinds: address -> "claude" | "codex";
+//   rolled: address -> ms a /new was sent there (pi starts a fresh session in the same terminal).
 // Returns { address: session }.
-export function matchSessions(sessions, list, { created, titleOf, folderOf, kinds }) {
+export function matchSessions(sessions, list, { created, titleOf, folderOf, kinds, rolled }) {
   const out = {}, used = new Set();
   // 0) Same title: Claude Code sets the terminal title to its session title (ai-title, or the /rename),
   // which survives restarts and resumes, when terminal creation times say nothing. Sub-agents first, so
@@ -128,11 +137,24 @@ export function matchSessions(sessions, list, { created, titleOf, folderOf, kind
   const fits = (addr, s) => !kinds[addr] || kinds[addr] === (s.agent ?? "claude");
   // Codex titles its terminal "<thread name> | <folder>"; Claude Code uses the session title as is.
   const sameTitle = (term, sess) => Boolean(sess) && (term === sess || term.startsWith(sess + " | "));
+  // A rolled pi terminal pairs the newest session in its folder that started around/after the /new;
+  // the older session's file is still discoverable, so the other rules would keep it. Until such a
+  // session shows up the terminal stays unpaired (no fallback to the stale one). Skipped by every
+  // rule below, so several pi terminals in one folder stay separate.
+  const rolledSet = new Set(list.filter((a) => rolled?.[a.address]).map((a) => a.address));
+  for (const a of list) {
+    const r = rolled?.[a.address];
+    if (!r) continue;
+    const here = folderOf(a.address);
+    const s = sessions.filter((s) => !used.has(s.session) && fits(a.address, s) && here && normPath(s.cwd) === here && (s.started ?? 0) >= r - 10000)
+      .sort((x, y) => (y.mtime ?? 0) - (x.mtime ?? 0))[0];
+    if (s) { out[a.address] = s; used.add(s.session); }
+  }
   // Two sessions can share a title (two agents named after the same AGENTS.md). Pair title plus folder
   // first, then title alone, so a terminal in that folder isn't robbed by one elsewhere with the newer mtime.
   for (const sameFolder of [true, false]) {
     for (const a of [...list].sort((x, y) => y.depth - x.depth)) {
-      if (out[a.address]) continue;
+      if (out[a.address] || rolledSet.has(a.address)) continue;
       const t = clean(titleOf(a.address)), here = folderOf(a.address);
       if (!t || (sameFolder && !here)) continue;
       const s = sessions.filter((s) => !used.has(s.session) && fits(a.address, s) && sameTitle(t, clean(s.title)) && (!sameFolder || normPath(s.cwd) === here))
@@ -143,14 +165,14 @@ export function matchSessions(sessions, list, { created, titleOf, folderOf, kind
   // Terminals started together launch their agents in the same order, so pair them in order:
   // the earliest unused session that started within a minute after each terminal's creation.
   const byStart = [...sessions].sort((x, y) => x.started - y.started);
-  for (const a of [...list].filter((a) => created[a.address] && !out[a.address]).sort((x, y) => created[x.address] - created[y.address])) {
+  for (const a of [...list].filter((a) => created[a.address] && !out[a.address] && !rolledSet.has(a.address)).sort((x, y) => created[x.address] - created[y.address])) {
     const c = created[a.address];
     const s = byStart.find((s) => !used.has(s.session) && fits(a.address, s) && s.started - c >= -2000 && s.started - c < 60000);
     if (s) { out[a.address] = s; used.add(s.session); }
   }
   // Last: the newest unused session running in the same folder (an agent typed into a shell).
   for (const a of list) {
-    if (out[a.address]) continue;
+    if (out[a.address] || rolledSet.has(a.address)) continue;
     const here = folderOf(a.address);
     const cand = sessions.filter((s) => !used.has(s.session) && fits(a.address, s) && here && normPath(s.cwd) === here).sort((x, y) => (y.mtime ?? 0) - (x.mtime ?? 0))[0];
     if (cand) { out[a.address] = cand; used.add(cand.session); }
@@ -186,7 +208,7 @@ export function detailRows(d, now) {
     ["ACCOUNT", d.account ?? "?"],
     ["FOLDER", d.cwd ?? "—"],
     ["SESSION", d.session ? d.session.slice(0, 8) : "—"],
-    ["CONTEXT", `${fmt(d.ctx)} / ${fmt(d.win)} (${Math.round((d.ctx / d.win) * 100)}%)`],
+    ["CONTEXT", d.win === null ? fmt(d.ctx) : `${fmt(d.ctx)} / ${fmt(d.win)} (${Math.round((d.ctx / d.win) * 100)}%)`],
     ["BASE", `${fmt(d.base)} (system prompt, tools, rules, MCP)`],
     ["CACHE HIT", `${d.cachePct}%`],
     ["TURNS LEFT", d.left === null ? "—" : `~${d.left > 99 ? "99+" : d.left}`],

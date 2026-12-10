@@ -1,7 +1,7 @@
 # Brutal Metrics
 
 A [Herdr](https://herdr.dev) layout with a brutalist metrics panel. It shows
-what each Claude Code, Codex, Grok Build or Antigravity agent in a space is doing: tokens, cache, plan
+what each Claude Code, Codex, Grok Build, Antigravity or pi agent in a space is doing: tokens, cache, plan
 use (Codex), and how full its context window is. No financial cost is shown.
 
 ![Brutal Metrics](preview.png)
@@ -16,13 +16,14 @@ use (Codex), and how full its context window is. No financial cost is shown.
   - `CTX MAX`, the fullest context window among the agents (tinted from 80%);
   - `PLUGINS`, `MCP` and `HOOKS`, the configured items across the agents.
 - **One card per agent**, with sub-agents nested under it:
-  - the logo of its agent (Claude Code, Codex, Grok Build or Antigravity) above the terminal code, with the name and model on hover;
+  - the logo of its agent (Claude Code, Codex, Grok Build, Antigravity or pi) above the terminal code, with the name and model on hover;
   - a thin 24-segment context bar split into base (system prompt, tools,
     MCP), conversation and free space;
   - the context size against the window size, the cache hit rate, an
     estimate of turns left, and the time since the last turn;
   - the tool the agent is running;
-  - a `/COMPACT` button (one click) and a two-click `/CLEAR` button.
+  - a `/COMPACT` button (one click) and a two-click `/CLEAR` button (on a pi
+    card the two clicks send pi's `/new`, a new session, instead of `/clear`).
 - **Alerts**: when an agent needs you, the panel turns rust and shows a
   blinking `NEEDS YOU`. A parent waiting on its sub-agents shows `WAITING`.
 - **Pixel-art avatars**: each agent gets a random sprite, the same in the
@@ -107,11 +108,12 @@ Your own layout stays as it is. Press `ctrl-shift-l` to switch back.
     `DISTRO = "Ubuntu"` in `mods/agent-metrics/main.js`, so edit that if
     yours has another name.
   - On other systems it runs with `python3`.
-- **Claude Code**, **Codex CLI**, **Grok Build** or **Antigravity CLI** (`agy`): other agents appear but show `NO DATA`.
+- **Claude Code**, **Codex CLI**, **Grok Build**, **Antigravity CLI** (`agy`) or **pi**: other agents appear but show `NO DATA`.
   Codex is found next to Claude's folder (`~/.codex` beside `~/.claude`, on
   Windows or in WSL). Only threads started in the last 7 days and active in
-  the last 2 are read. Grok Build (`~/.grok`) and Antigravity (`~/.gemini`) homes
-  are found the same way, beside `~/.claude`; `GROK_HOME` is also honored.
+  the last 2 are read. Grok Build (`~/.grok`), Antigravity (`~/.gemini`) and pi
+  (`~/.pi`) homes are found the same way, beside `~/.claude`; `GROK_HOME` is also
+  honored. Of pi's sessions, only those changed in the last 2 days are read.
 
 ## What it reads and runs
 
@@ -140,6 +142,12 @@ Your own layout stays as it is. Press `ctrl-shift-l` to switch back.
   (model, tokens and tools per step, hc messages). Antigravity publishes no price and no
   context window: the cost shows `—` and the window is estimated from use. Sub-agent
   conversations are not listed. Never the OAuth token or the conversation database.
+- It reads these pi files, without changing them: in `~/.pi/agent/sessions/<folder>/`, the
+  `<time>_<id>.jsonl` session files (model, tokens and cost per request, tools, hc messages),
+  `models.json` for the context window, and `mcp.json` and `settings.json` to count MCP
+  servers and packages. Its cost is the one pi reports, not a price table. A model with no
+  `models.json` entry shows its context without a limit: no denominator, no percent and no
+  fill in the bar. Never `auth.json`.
 
   From the same transcripts and rollouts it also picks up the messages agents send each
   other with `hc send`. Each one arrives as a line starting with
@@ -154,23 +162,25 @@ Your own layout stays as it is. Press `ctrl-shift-l` to switch back.
   (`HERDR_METRICS_CACHE` points it at another file, for tests). It makes no
   network requests.
 - The mods run `hc get` and `hc send` (`/COMPACT` and `/CLEAR` send `/compact` and `/clear` to the
-  agent). They also run `git status` and a folder listing for the Files
+  agent; `/compact` goes to every agent, and on a pi card `/CLEAR` sends pi's `/new`, a new
+  session, instead). They also run `git status` and a folder listing for the Files
   panel.
 
 ## Notes
 
-- Cost lives in its own **COST** tab, never in the other two. It is an estimate: what the
-  session's tokens would cost on the Anthropic API at list price (the `PRICES` table in
-  `mods/agent-metrics/main.js`), not what a subscription bills. A model missing from the
-  table is priced as its family's current model and shows with a `~`. Tokens are input +
+- Cost lives in its own **COST** tab, never in the other two. For Claude it is an estimate:
+  what the session's tokens would cost on the Anthropic API at list price (the `PRICES` table
+  in `mods/agent-metrics/main.js`), not what a subscription bills. A model missing from the
+  table is priced as its family's current model and shows with a `~`. pi and Grok Build report
+  their own cost instead, so their cards show it as reported, not estimated. Tokens are input +
   output + cache writes. `node scripts/test-cost.mjs` checks the math.
 - Codex on a ChatGPT plan: its card shows the share of the plan's rate limit used
   in place of the token figure.
 - A terminal is paired only with a session of its own kind: Claude with
-  Claude, Codex with Codex, Grok with Grok, Antigravity with Antigravity. The kind comes from what the agent reports to Herdr.
+  Claude, Codex with Codex, Grok with Grok, Antigravity with Antigravity, pi with pi. The kind comes from what the agent reports to Herdr.
 - The panel shows each session's login email. Keep that in mind before you
   share a screenshot.
-- Message events only cover messages that reached a Claude Code, Codex, Grok Build or Antigravity agent
+- Message events only cover messages that reached a Claude Code, Codex, Grok Build, Antigravity or pi agent
   and were written to its transcript or rollout. These are not seen: messages to other programs, sends that never arrived
   (an agent starting up or blocked), and text typed without an hc tag
   (including with `notes = false` in hc's config). A tag pasted by hand counts
@@ -182,9 +192,9 @@ rebuild the layout from scratch.
 
 ## Tests
 
-`python -I tests/test_providers.py` checks the Grok Build and Antigravity providers on synthetic data (cached input taken out of Grok's input, cost ticks, missing `signals.json`, hc events, sub-agents skipped).
+`python -I tests/test_providers.py` checks the Grok Build, Antigravity and pi providers on synthetic data (cached input taken out of Grok's input, cost ticks, missing `signals.json`, hc events, sub-agents skipped).
 
-`python -I tests/test_collect.py` runs the collector on a synthetic Claude session and Codex thread (the Grok Build and Antigravity providers have their own, `tests/test_providers.py`) and compares it with `tests/fixtures/collect_golden.json`, so a change in how an agent is read shows up as a diff.
+`python -I tests/test_collect.py` runs the collector on a synthetic Claude session and Codex thread (the Grok Build, Antigravity and pi providers have their own, `tests/test_providers.py`) and compares it with `tests/fixtures/collect_golden.json`, so a change in how an agent is read shows up as a diff.
 
 `node --test tests/model.test.mjs tests/flow.test.mjs` covers `mods/agent-metrics/model.js` (formatting,
 window, cost, turns left, pairing terminals with sessions, the detail dialog's rows), `scope.js`, and the

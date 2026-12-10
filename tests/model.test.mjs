@@ -23,7 +23,9 @@ test("kindOfApp and isCodex", () => {
   assert.equal(M.kindOfApp("claude-code"), "claude");
   assert.equal(M.kindOfApp("codex"), "codex");
   assert.equal(M.kindOfApp("grok"), "grok");
-  assert.equal(M.kindOfApp("pi"), null);
+  assert.equal(M.kindOfApp("pi"), "pi");
+  assert.notEqual(M.kindOfApp("api"), "pi");      // the whole name matches, not a part of it
+  assert.notEqual(M.kindOfApp("copilot"), "pi");
   assert.equal(M.isCodex({ agent: "codex" }), true);
   assert.equal(M.isCodex({}), false);
 });
@@ -108,27 +110,73 @@ test("last resort: the newest unused session in the same folder", () => {
   assert.equal(out.t1.session, "new");
 });
 
+test("rollover: /new moves a pi terminal to the session that starts after it", () => {
+  // both session files stay discoverable; created-time pairing would keep the old one
+  const sessions = [
+    { session: "old", title: "", cwd: "/p", mtime: 100, started: 1000 },
+    { session: "new", title: "", cwd: "/p", mtime: 101, started: 121_000 },
+  ];
+  const out = M.matchSessions(sessions, [{ address: "t1", depth: 0 }],
+    ctx({ created: { t1: 900 }, folderOf: () => "/p", rolled: { t1: 120_000 } }));
+  assert.equal(out.t1.session, "new");
+  // until the new session shows up the terminal stays unpaired instead of falling back to the old one
+  const none = M.matchSessions(sessions, [{ address: "t1", depth: 0 }],
+    ctx({ created: { t1: 900 }, folderOf: () => "/p", rolled: { t1: 200_000 } }));
+  assert.deepEqual(none, {});
+});
+
+test("rollover: another pi terminal in the folder keeps its own session", () => {
+  const sessions = [
+    { session: "old", title: "", cwd: "/p", mtime: 100, started: 1000 },
+    { session: "new", title: "", cwd: "/p", mtime: 101, started: 121_000 },
+  ];
+  const list = [{ address: "t1", depth: 0 }, { address: "t2", depth: 0 }];
+  const out = M.matchSessions(sessions, list,
+    ctx({ created: { t1: 900, t2: 950 }, folderOf: () => "/p", rolled: { t1: 120_000 } }));
+  assert.equal(out.t1.session, "new");
+  assert.equal(out.t2.session, "old");
+});
+
 test("kindInfo: every agent kind has a name and a logo that exists", async () => {
   const fs = await import("node:fs");
   const path = await import("node:path");
   const root = path.resolve(import.meta.dirname, "..");
-  for (const kind of ["claude", "codex", "grok", "antigravity"]) {
+  for (const kind of ["claude", "codex", "grok", "antigravity", "pi"]) {
     const k = M.kindInfo(kind);
     assert.ok(k.name, kind);
     assert.ok(fs.existsSync(path.join(root, k.icon.replace(/^mods\//, "mods/"))), `${kind} logo file ${k.icon}`);
   }
   assert.equal(M.kindInfo("claude").tint, null);   // own colors: drawn as an image
+  assert.equal(M.kindInfo("pi").tint, null);       // own colors: drawn as an image
   assert.ok(M.kindInfo("grok").tint);              // one color (currentColor): drawn as a tinted svg
   assert.equal(M.kindOfApp("antigravity"), "antigravity");
   assert.equal(M.kindOfApp("agy"), "antigravity");
   assert.equal(M.kindInfo(null), null);
-  assert.equal(M.kindInfo("pi"), null);
 });
 
 test("sessionCost: the agent's own cost, the Claude table, or none", () => {
   assert.deepEqual(M.sessionCost({ agent: "grok", cost_usd: 0.5, by_model: {} }), { usd: 0.5, estimated: false });
+  assert.deepEqual(M.sessionCost({ agent: "pi", cost_usd: 0.25, by_model: { "claude-sonnet-5-5": [1_000_000, 0, 0, 0, 0] } }), { usd: 0.25, estimated: false });   // pi's own figure, not the Anthropic table
   assert.equal(M.sessionCost({ agent: "codex", by_model: {} }), null);
   assert.equal(M.sessionCost({ agent: "antigravity", by_model: {} }), null);
   assert.equal(M.sessionCost({ agent: "claude", by_model: { "claude-sonnet-5-5": [1_000_000, 0, 0, 0, 0] } }).estimated, false);
   assert.equal(M.sessionCost(null), null);
+});
+
+test("winOf: pi reports its own window only, other agents keep today's rule", () => {
+  assert.equal(M.winOf({ agent: "pi", ctx: 10 }), null);                 // no models.json entry: no window is invented
+  assert.equal(M.winOf({ agent: "pi", ctx: 10, window: 200_000 }), 200_000);
+  assert.equal(M.winOf({ agent: "claude", ctx: 150_000 }), 200_000);     // Claude keeps the inferred window
+  assert.equal(M.winOf({ agent: "grok", ctx: 10 }), 200_000);
+});
+
+test("turnsLeft: null without a window", () => {
+  assert.equal(M.turnsLeft({ agent: "pi", ctx: 10, hist: [1, 5, 10] }), null);
+});
+
+test("costTipOf: the agent's own cost says so, the table cost keeps COST_TIP", () => {
+  assert.equal(M.costTipOf({ agent: "pi", cost_usd: 0.25 }, false), M.AGENT_COST_TIP);
+  assert.equal(M.costTipOf({ agent: "grok", cost_usd: 0.5 }, false), M.AGENT_COST_TIP);
+  assert.equal(M.costTipOf({ agent: "claude" }, false), M.COST_TIP);
+  assert.equal(M.costTipOf({ agent: "claude" }, true), M.COST_TIP + ". Estimated: a model here has no list price in the table, so its family's price is used");
 });
