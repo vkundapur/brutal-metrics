@@ -1,1 +1,9 @@
-{ "place": "none" }
+{
+  "place": "none",
+  "title": "Preview",
+  "focusable": true,
+  "cloned_from": {
+    "name": "over9k-preview",
+    "version": "0.1.21"
+  }
+}
