@@ -259,7 +259,7 @@ export default class Preview extends View {
     if (!id) return;
     setShared(STATE, { ...s, spaces: { ...(s.spaces ?? {}), [id]: { ...(s.spaces?.[id] ?? {}), ...patch } } });
   }
-  source() { return this.mine().source === "app" ? "app" : "web"; }
+  source() { return this.mine().source === "web" ? "web" : "app"; } // brutal-metrics: the Simulator tab opens on the device
   url() { return this.mine().url || null; }
   phone() { return Boolean(this.mine().phone); }
 
