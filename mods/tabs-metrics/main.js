@@ -104,7 +104,7 @@ export default class Tabs extends View {
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("metrics"), el => el.child(panelButton("metrics", "Metrics", "mods/agent-metrics/metrics.svg")))
       .when(enabled.includes("flow"), el => el.child(panelButton("flow", "Flow", "mods/agent-flow/flow.svg")))
-      .when(enabled.includes("simulator"), el => el.child(panelButton("simulator", "Simulator", "mods/sim-preview/icon.svg")))
+      .when(enabled.includes("simulator"), el => el.child(panelButton("simulator", "Simulator", "mods/sim-preview/icons/smartphone.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs-metrics/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs-metrics/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/tabs-metrics/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));
