@@ -1,7 +1,8 @@
-"""Tests of the Grok Build and Antigravity providers of mods/agent-metrics/collect.py.
+"""Tests of the Grok Build, Antigravity and pi providers of mods/agent-metrics/collect.py.
 
-Builds a throwaway home with one synthetic Grok session and one synthetic Antigravity conversation (no real
-conversation content), runs the collector as a subprocess through an extra root and checks the numbers.
+Builds a throwaway home with one synthetic Grok session, one synthetic Antigravity conversation and two synthetic
+pi sessions (no real conversation content), runs the collector as a subprocess through an extra root and checks
+the numbers.
 
     python -I tests/test_providers.py
 """
@@ -11,6 +12,7 @@ from datetime import datetime, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 COLLECT = os.path.join(HERE, "..", "mods", "agent-metrics", "collect.py")
 GID, AID, CWD = "01a00000-0000-7000-8000-000000000001", "2b000000-0000-4000-8000-000000000002", "F:/work/proj"
+PID, BID = "3c000000-0000-4000-8000-000000000003", "3d000000-0000-4000-8000-000000000004"
 T0 = 1_700_000_000_000
 
 
@@ -77,6 +79,53 @@ def build_agy(other):
     os.makedirs(os.path.join(home, "brain", "child", ".system_generated", "logs"), exist_ok=True)
 
 
+def pi_name(sid):
+    # pi's file name: <ISO time with - for : and .>_<session id>.jsonl
+    return iso(T0).replace(":", "-").replace(".", "-") + "_" + sid + ".jsonl"
+
+
+def pi_usage(i, o, cr, cw, cost):
+    return {"input": i, "output": o, "cacheRead": cr, "cacheWrite": cw, "totalTokens": i + o + cr + cw,
+            "cost": {"total": cost}}
+
+
+def pi_assistant(n, usage, tools=(), model="glm-5.2", provider="opencode-go"):
+    content = [{"type": "text", "text": "ok"}] + [{"type": "toolCall", "name": k, "arguments": a} for k, a in tools]
+    return {"type": "message", "id": f"a{n}", "timestamp": iso(T0 + n * 1000),
+            "message": {"role": "assistant", "provider": provider, "model": model, "usage": usage,
+                        "content": content}}
+
+
+def build_pi(other):
+    """A pi home with two sessions: one model listed in models.json, one built-in model that is not."""
+    home = os.path.join(other, ".pi", "agent")
+    folder = os.path.join(home, "sessions", "F%3A%5Cwork%5Cproj")
+    path = os.path.join(folder, pi_name(PID))
+    write_lines(path, [
+        {"type": "session", "version": 3, "id": PID, "timestamp": iso(T0), "cwd": "F:\\work\\proj"},
+        {"type": "model_change", "id": "m1", "provider": "opencode-go", "modelId": "glm-5.2", "timestamp": iso(T0 + 500)},
+        {"type": "message", "id": "u1", "timestamp": iso(T0 + 1000), "message": {"role": "user", "content": "start the build"}},
+        pi_assistant(1, pi_usage(1000, 100, 200, 50, 0.5), [("bash", {"command": "npm test"})]),
+        pi_assistant(2, pi_usage(2000, 200, 400, 0, 1.0), [("read", {"path": "F:\\work\\proj\\a.txt"})]),
+        {"type": "compaction", "id": "c1", "timestamp": iso(T0 + 3000), "tokensBefore": 3900},
+        {"type": "message", "id": "u2", "timestamp": iso(T0 + 4000), "message": {
+            "role": "user", "content": [{"type": "text", "text": '<hc from="t1a orch">check the build</hc>'}]}},
+        pi_assistant(5, pi_usage(500, 50, 100, 0, 0.25), [("bash", {"command": "ls"})]),
+    ])
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write('{"type":"message","message":{truncated\n')  # a line that fails to parse is skipped
+    write_lines(os.path.join(folder, pi_name(BID)), [
+        {"type": "session", "version": 3, "id": BID, "timestamp": iso(T0), "cwd": "F:\\work\\proj"},
+        pi_assistant(1, {"input": 10, "output": 1, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 11},
+                     model="claude-sonnet-4-6", provider="anthropic"),
+    ])
+    write_json(os.path.join(home, "models.json"),
+               {"providers": {"opencode-go": {"models": [{"id": "glm-5.2", "contextWindow": 200000}]}}})
+    write_json(os.path.join(home, "mcp.json"), {"mcpServers": {"srv": {"command": "x"}}})
+    write_json(os.path.join(home, "settings.json"), {"packages": ["npm:pi-web-access"]})
+    return path
+
+
 def run(base, *extra):
     # HOME points at an empty folder: the machine's own agents (a real ~/.grok, ~/.gemini) must not leak in
     home = os.path.join(base, "home"); os.makedirs(home, exist_ok=True)
@@ -99,6 +148,11 @@ class ProviderTests(unittest.TestCase):
     def by_agent(self, out, agent):
         found = [s for s in out["sessions"] if s["agent"] == agent]
         self.assertEqual(len(found), 1, agent)
+        return found[0]
+
+    def by_session(self, out, sid):
+        found = [s for s in out["sessions"] if s["session"] == sid]
+        self.assertEqual(len(found), 1, sid)
         return found[0]
 
     def test_grok_totals_cost_and_signals(self):
@@ -150,6 +204,59 @@ class ProviderTests(unittest.TestCase):
         build_agy(os.path.join(self.base, "other"))
         out, _ = run(self.base)
         self.assertEqual([(e["from"], e["summary"], e["to_session"]) for e in out["events"]], [("t2b", "look at the logs", AID)])
+
+    def test_pi_totals_turn_cost_and_window(self):
+        build_pi(os.path.join(self.base, "other"))
+        out, err = run(self.base)
+        s = self.by_session(out, PID)
+        # a request's usage is its own, not a running total: the four sums are over the three assistant messages
+        self.assertEqual((s["in"], s["out"], s["cache_read"], s["cache_write"]), (3500, 350, 700, 50))
+        self.assertEqual((s["turn"]["in"], s["turn"]["out"], s["turn"]["cr"], s["turn"]["cw"]), (500, 50, 100, 0))  # since the hc message
+        self.assertEqual((s["turns"], s["tools"], s["tool"]), (3, 3, "bash ls"))
+        self.assertEqual((s["ctx"], s["base"], s["hist"]), (650, 1250, [1350, 2600, 650]))
+        self.assertAlmostEqual(s["cost_usd"], 1.75)  # pi's own cost: 0.5 + 1.0 + 0.25
+        self.assertEqual((s["model"], s["window"]), ("glm-5.2", 200000))
+        self.assertEqual(s["by_model"], {"glm-5.2": [3500, 350, 700, 50]})
+        self.assertEqual((s["session"], s["cwd"], s["started"]), (PID, "F:\\work\\proj", T0))
+        self.assertEqual(s["cache_key"], "pi:" + pi_name(PID))
+        self.assertEqual(s["account"], {"kind": "api", "label": "OPENCODE-GO", "email": None, "org": None})
+        self.assertEqual((s["title"], s["plan"], s["pid"]), (None, None, None))
+        self.assertIsInstance(s["mtime"], int)
+        self.assertEqual(s["config"], {"mcp": ["pi:srv"], "hooks": [], "plugins": ["pi:npm:pi-web-access"]})
+        self.assertEqual(err, "")
+
+    def test_pi_model_missing_from_models_json_has_no_window(self):
+        build_pi(os.path.join(self.base, "other"))
+        out, err = run(self.base)
+        self.assertEqual(sorted(s["session"] for s in out["sessions"]), sorted([PID, BID]))
+        s = self.by_session(out, BID)
+        self.assertEqual((s["model"], s["window"]), ("claude-sonnet-4-6", None))
+        self.assertEqual((s["in"], s["turns"]), (10, 1))
+        self.assertEqual(s["cost_usd"], 0)  # usage without a cost line
+        self.assertEqual(err, "")
+
+    def test_pi_hc_event(self):
+        build_pi(os.path.join(self.base, "other"))
+        out, _ = run(self.base)
+        self.assertEqual([(e["from"], e["from_name"], e["summary"], e["to_session"]) for e in out["events"]],
+                         [("t1a", "orch", "check the build", PID)])
+
+    def test_pi_incremental_offsets_and_shrunk_file(self):
+        path = build_pi(os.path.join(self.base, "other"))
+        first, _ = run(self.base)
+        with open(path, "a", encoding="utf-8", newline="\n") as f:  # a second run adds only the new lines
+            f.write(json.dumps(pi_assistant(6, pi_usage(100, 10, 0, 0, 0.1)), separators=(",", ":")) + "\n")
+        second, _ = run(self.base)
+        s1, s2 = self.by_session(first, PID), self.by_session(second, PID)
+        self.assertEqual((s1["in"], s1["turns"]), (3500, 3))
+        self.assertEqual((s2["in"], s2["out"], s2["turns"], s2["ctx"]), (3600, 360, 4, 110))
+        self.assertAlmostEqual(s2["cost_usd"], 1.85)
+        self.assertEqual(len(second["events"]), len(first["events"]))
+        write_lines(path, [  # a file that shrank is read again from the start
+            {"type": "session", "version": 3, "id": PID, "timestamp": iso(T0), "cwd": "F:\\work\\proj"},
+            pi_assistant(1, pi_usage(7, 3, 0, 0, 0.01))])
+        s = self.by_session(run(self.base)[0], PID)
+        self.assertEqual((s["in"], s["out"], s["turns"]), (7, 3, 1))
 
     def test_missing_homes_cost_nothing(self):
         out, err = run(self.base)

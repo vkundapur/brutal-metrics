@@ -25,7 +25,7 @@ class Provider:
         raise NotImplementedError
 
 
-MODULES = ["claude", "codex", "grok", "antigravity"]  # order of the entries in the output
+MODULES = ["claude", "codex", "grok", "antigravity", "pi"]  # order of the entries in the output
 
 
 def all_providers():
