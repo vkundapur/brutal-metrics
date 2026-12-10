@@ -11,8 +11,8 @@ const LIST_MS = 5000, FRAME_MS = 1000, PAD = 14;
 const STORED = "sim-device";
 const FRAME = "mods/sim-preview/frame.png";
 const TMP = "frame.png.tmp"; // renamed over FRAME: exec has no rename, and a rename is one asset change
-// PNG: IHDR width and height are big-endian u32 at bytes 16 and 20.
-const aspectOf = (path) => readFile(path).then((b) => b.readUInt32BE(16) / b.readUInt32BE(20)).catch(() => null);
+// PNG: IHDR width and height are big-endian u32 at bytes 16 and 20. readFile gives a Uint8Array (no Buffer methods).
+const aspectOf = (path) => readFile(path).then((b) => { const v = new DataView(b.buffer, b.byteOffset, b.byteLength); return v.getUint32(16) / v.getUint32(20); }).catch(() => null);
 
 function find(node, id) {
   if (node?.id === id) return node;
