@@ -1,3 +1,4 @@
+// Modified for brutal-metrics (2026-12-10): simctl boot and shutdown fail on a nonzero exit.
 // The Preview's app source: the iOS simulators and Android emulators on this
 // computer, and how each boots, stops and starts streaming. Adapted from Herdr
 // Simulator (github.com/alok-debnath/herdr-simulator, a fork of
@@ -5,6 +6,7 @@
 // android.js and android-stream.mjs are its files.
 import { exec, window } from "herdr";
 import { startHelper } from "./serve-sim.js";
+import { checked } from "./helper-reply.js";
 import { SDK, startAndroid, serialOf } from "./android.js";
 
 // com.apple.CoreSimulator.SimRuntime.iOS-27-2 -> "iOS 27.2"
@@ -63,8 +65,8 @@ export const PLATFORMS = [
     },
     start: startAndroid },
   { id: "ios", label: "iOS", icon: "apple", list: listSimulators,
-    boot: (d) => exec("xcrun", ["simctl", "boot", d.id]),
-    stop: (d) => exec("xcrun", ["simctl", "shutdown", d.id]),
+    boot: async (d) => checked(await exec("xcrun", ["simctl", "boot", d.id])),
+    stop: async (d) => checked(await exec("xcrun", ["simctl", "shutdown", d.id])),
     start: startHelper },
 ];
 export const platformOf = (d) => PLATFORMS.find((p) => p.id === d.platform);

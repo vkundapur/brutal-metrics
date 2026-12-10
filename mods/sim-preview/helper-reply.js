@@ -36,3 +36,10 @@ export function writeQueue(write, onError = () => {}) {
     return tail;
   };
 }
+
+// An exec result as a value, or its last output line as an error: a command that
+// exits nonzero (simctl boot or shutdown refused) must not pass for done.
+export function checked(r) {
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split("\n").pop() || `exited with ${r.code}`);
+  return r;
+}

@@ -59,3 +59,12 @@ test("a move never jumps over a begin or end queued after it", async () => {
   await send("move2", true);
   assert.deepEqual(sent, ["begin1", "move1", "end1", "begin2", "move2"]);
 });
+
+test("a refused simctl command is an error, not done", () => {
+  // simctl boot/shutdown return a nonzero code instead of throwing; treated as done,
+  // the panel stayed on "booting" or "stopping" and could not retry.
+  assert.throws(() => H.checked({ code: 149, stdout: "", stderr: "Unable to boot device in current state: Booted\n" }),
+    { message: "Unable to boot device in current state: Booted" });
+  assert.throws(() => H.checked({ code: 1, stdout: "", stderr: "" }), { message: "exited with 1" });
+  assert.equal(H.checked({ code: 0, stdout: "ok", stderr: "" }).stdout, "ok");
+});

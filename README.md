@@ -42,7 +42,8 @@ use (Codex), and how full its context window is. No financial cost is shown.
 - **Simulator tab**: the booted simulator's screen, streamed through `serve-sim`, and
   interactive: taps, swipes, typing and the Home, Lock, Volume and Rotate buttons work in
   the panel. An iPhone shows inside its real device frame, generated at runtime from your
-  own Xcode (no Apple image in the repo). macOS with Xcode only.
+  own Xcode (no Apple image in the repo). macOS with Xcode only. iOS simulators only:
+  Android emulators are not supported yet (the copied Android code is untested).
 - **Files**, **Metrics**, **Flow** and **Simulator** buttons in the tab bar open the side panel. Each
   space remembers which one was open.
 

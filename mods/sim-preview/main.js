@@ -574,7 +574,13 @@ export default class Preview extends View {
     if (!device.booted && !this.booting.has(device.id)) {
       this.booting.add(device.id);
       cx.notify();
-      await platformOf(device).boot(device);
+      try {
+        await platformOf(device).boot(device);
+      } catch (e) {
+        // A refused boot can be picked again.
+        this.booting.delete(device.id);
+        this.set({ kind: "error", device, message: String(e.message ?? e) }, cx);
+      }
     }
   }
 
@@ -652,10 +658,21 @@ export default class Preview extends View {
     }
   }
 
+  // The frame socket is closed however reading ends, a failed frame write included.
   async stream(cx) {
-    const { device, host, port, path } = this.session;
+    const { host, port } = this.session;
     const socket = await net.connect(host, port);
     this.socket = socket;
+    try {
+      await this.readFrames(socket, cx);
+    } finally {
+      socket.close();
+      if (this.socket === socket) this.socket = null;
+    }
+  }
+
+  async readFrames(socket, cx) {
+    const { device, host, path } = this.session;
     // HTTP/1.0: to a 1.1 request serve-sim (node:http) answers chunked, and the
     // chunk sizes land inside every frame, which then can't be decoded.
     await socket.write(`GET ${path} HTTP/1.0\r\nHost: ${host}\r\n\r\n`);
@@ -702,8 +719,6 @@ export default class Preview extends View {
         len -= end;
       }
     }
-    socket.close();
-    this.socket = null;
   }
 
   async readVolume(cx) {
