@@ -402,11 +402,12 @@ export default class AgentMetrics extends View {
     };
 
     // /clear: types /clear into the agent's terminal, starting a fresh context. It throws the conversation
-    // away, so the first click arms it (CONFIRM?) and a second click within 3s sends it. Codex has /clear too.
+    // away, so the first click arms it (CONFIRM?) and a second click within 3s sends it. Codex has /clear too;
+    // pi starts a new session with /new.
     const ARM_MS = 3000;
     const clearBtn = (r) => {
       const armed = this.armed?.address === r.a.address && Date.now() - this.armed.at < ARM_MS;
-      const cmd = "/clear";
+      const cmd = r.kind === "pi" ? "/new" : "/clear";
       return div().id(`clr-${r.a.address}`).flex_none().px(6).h(18).flex().items_center()
         .text_size(10.5).font_family(MONO).font_black().cursor_pointer()
         .border(2).border_color(armed ? t.blocked : t.border)

@@ -36,8 +36,9 @@ export const WARN = 0.6, HIGH = 0.8;
 export const windowOf = (ctx) => (ctx > 200_000 ? 1_000_000 : 200_000);
 // A session's window: Codex reports its own; Claude's is inferred from the context size.
 export const winOf = (s) => s?.window || windowOf(s?.ctx ?? 0);
-// Which agent a session or a terminal is: "claude", "codex", "grok", or null when the terminal doesn't say.
-export const kindOfApp = (app) => (/codex/i.test(app ?? "") ? "codex" : /claude/i.test(app ?? "") ? "claude" : /grok/i.test(app ?? "") ? "grok" : /antigravity|^agy$/i.test(app ?? "") ? "antigravity" : null);
+// Which agent a session or a terminal is: "claude", "codex", "grok", "pi", or null when the terminal doesn't say.
+// pi matches the whole name only, so an app called `api` or `copilot` is not read as pi.
+export const kindOfApp = (app) => (/codex/i.test(app ?? "") ? "codex" : /claude/i.test(app ?? "") ? "claude" : /grok/i.test(app ?? "") ? "grok" : /antigravity|^agy$/i.test(app ?? "") ? "antigravity" : /^pi$/i.test(app ?? "") ? "pi" : null);
 // How an agent kind is shown: its name (tooltip) and logo (the SVGs Herdr ships in ~/.config/herdr-app/icons).
 // `tint` is a color for a one-color logo drawn with currentColor; a logo with its own colors has none.
 export const KINDS = {
@@ -45,6 +46,7 @@ export const KINDS = {
   codex: { name: "Codex", icon: "mods/agent-metrics/kind-codex.svg", tint: "#e8eef2" },
   grok: { name: "Grok Build", icon: "mods/agent-metrics/kind-grok.svg", tint: "#adc1cc" },
   antigravity: { name: "Antigravity", icon: "mods/agent-metrics/kind-antigravity.svg", tint: null },
+  pi: { name: "pi", icon: "mods/agent-metrics/kind-pi.svg", tint: null },
 };
 export const kindInfo = (kind) => KINDS[kind] ?? null;
 export const isCodex = (s) => s?.agent === "codex";
