@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 COLLECT = os.path.join(HERE, "..", "mods", "agent-metrics", "collect.py")
 GID, AID, CWD = "01a00000-0000-7000-8000-000000000001", "2b000000-0000-4000-8000-000000000002", "F:/work/proj"
 PID, BID = "3c000000-0000-4000-8000-000000000003", "3d000000-0000-4000-8000-000000000004"
+XID = "3e000000-0000-4000-8000-000000000005"
 T0 = 1_700_000_000_000
 
 
@@ -257,6 +258,83 @@ class ProviderTests(unittest.TestCase):
             pi_assistant(1, pi_usage(7, 3, 0, 0, 0.01))])
         s = self.by_session(run(self.base)[0], PID)
         self.assertEqual((s["in"], s["out"], s["turns"]), (7, 3, 1))
+
+    def test_pi_agent_turn_by_and_zero_values(self):
+        other = os.path.join(self.base, "other")
+        build_pi(other)
+        write_lines(os.path.join(other, ".pi", "agent", "sessions", "F%3A%5Cwork%5Cproj", pi_name(XID)), [
+            {"type": "session", "version": 3, "id": XID, "timestamp": iso(T0), "cwd": "F:\\work\\proj"},
+            pi_assistant(1, pi_usage(0, 0, 0, 0, 0)),
+            pi_assistant(2, pi_usage(10, 0, 0, 0, 0.1))])
+        out, err = run(self.base)
+        s = self.by_session(out, XID)
+        self.assertEqual(s["agent"], "pi")
+        self.assertEqual(s["turn"]["by"], {"glm-5.2": [10, 0, 0, 0]})  # the whole turn under the newest model
+        self.assertEqual(s["ctx"], 10)
+        self.assertEqual(s["base"], 0)  # the first request's base is 0 and stays: a later request does not replace it
+        self.assertEqual(s["hist"], [0, 10])  # totalTokens 0 is a value, not a missing one
+        self.assertEqual(err, "")
+
+    def test_pi_offset_persisted_and_appended_line(self):
+        path = build_pi(os.path.join(self.base, "other"))
+        run(self.base)
+        with open(os.path.join(self.base, "cache.json")) as f:
+            off1 = json.load(f)["pi:" + pi_name(PID)]["off"]
+        self.assertEqual(off1, os.path.getsize(path))  # the persisted offset is the whole file after the scan
+        line = json.dumps(pi_assistant(6, pi_usage(100, 10, 0, 0, 0.1)), separators=(",", ":")) + "\n"
+        with open(path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(line)
+        second, _ = run(self.base)
+        s2 = self.by_session(second, PID)
+        self.assertEqual((s2["in"], s2["out"], s2["turns"]), (3600, 360, 4))  # only the appended line was read
+        with open(os.path.join(self.base, "cache.json")) as f:
+            off2 = json.load(f)["pi:" + pi_name(PID)]["off"]
+        self.assertEqual(off2 - off1, len(line.encode("utf-8")))
+
+    def test_pi_bad_line_does_not_drop_the_rest(self):
+        other = os.path.join(self.base, "other")
+        build_pi(other)
+        sid = "3f000000-0000-4000-8000-000000000006"
+        write_lines(os.path.join(other, ".pi", "agent", "sessions", "F%3A%5Cwork%5Cproj", pi_name(sid)), [
+            {"type": "session", "version": 3, "id": sid, "timestamp": iso(T0), "cwd": "F:\\work\\proj"},
+            {"type": "message", "message": {"role": "assistant", "provider": 123, "model": ["m"], "usage": {
+                "input": "1000", "output": True, "cacheRead": -5, "cacheWrite": None, "totalTokens": "big",
+                "cost": {"total": "1"}}, "content": [["toolCall"]]}},
+            pi_assistant(1, pi_usage(100, 10, 20, 5, 0.5), [("bash", {"command": "npm test"})], provider=None),
+        ])
+        out, err = run(self.base)
+        s = self.by_session(out, sid)
+        self.assertEqual((s["in"], s["out"], s["turns"], s["tools"]), (100, 10, 1, 1))  # the valid line still counts
+        self.assertEqual((s["ctx"], s["base"]), (135, 125))  # totalTokens "big" is not a number: the fallback sum
+        self.assertAlmostEqual(s["cost_usd"], 0.5)  # the bad line's string cost contributes 0
+        self.assertEqual(s["account"]["label"], "PI")  # a numeric provider never reaches .upper()
+        self.assertEqual(err, "")
+
+    def test_pi_models_json_malformed_gives_no_window(self):
+        other = os.path.join(self.base, "other")
+        build_pi(other)
+        write_json(os.path.join(other, ".pi", "agent", "models.json"), {"providers": {"opencode-go": {"models": [
+            {"id": ["glm-5.2"], "contextWindow": 200000}, {"id": "glm-5.2", "contextWindow": -5},
+            {"id": "glm-5.2", "contextWindow": True}]}}})
+        out, err = run(self.base)
+        s = self.by_session(out, PID)
+        self.assertEqual((s["model"], s["window"]), ("glm-5.2", None))
+        self.assertEqual(err, "")
+
+    def test_pi_late_model_change_loses_to_the_assistant(self):
+        other = os.path.join(self.base, "other")
+        build_pi(other)
+        sid = "3e000000-0000-4000-8000-000000000007"
+        write_lines(os.path.join(other, ".pi", "agent", "sessions", "F%3A%5Cwork%5Cproj", pi_name(sid)), [
+            {"type": "session", "version": 3, "id": sid, "timestamp": iso(T0), "cwd": "F:\\work\\proj"},
+            {"type": "model_change", "id": "m1", "provider": "opencode-go", "modelId": "glm-5.2"},
+            pi_assistant(1, pi_usage(100, 10, 0, 0, 0.1)),
+            {"type": "model_change", "id": "m2", "provider": "opencode-go", "modelId": "glm-4.7"}])
+        out, err = run(self.base)
+        s = self.by_session(out, sid)
+        self.assertEqual((s["model"], s["window"]), ("glm-5.2", 200000))  # the last assistant's model wins
+        self.assertEqual(s["account"]["label"], "OPENCODE-GO")
+        self.assertEqual(err, "")
 
     def test_missing_homes_cost_nothing(self):
         out, err = run(self.base)

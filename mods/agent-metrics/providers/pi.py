@@ -11,25 +11,36 @@ from a stored byte offset. Read-only, and never auth.json. A line says:
 pi counts its own cost (usage.cost.total, summed) and knows its context window only for models listed in
 ~/.pi/agent/models.json, so a built-in model shows no window (none is invented).
 """
-import glob, json, os, sys, time
+import glob, json, math, os, sys, time
 
 from . import Provider
 from .common import LIVE_S, epoch_ms, hc_message, mcp_names, read_json, sibling_homes
 
-PI_V = "pi1"      # cache layout of a pi entry
+PI_V = "pi2"      # cache layout of a pi entry
 TOOL_ARGS = ("command", "path", "file_path")  # a toolCall's argument naming what it works on
+
+
+def pi_ok(x):
+    """A usable usage counter: a finite non-negative number (zero is a value, not missing)."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x >= 0
+
+
+def pi_num(x):
+    """A usage counter: a finite non-negative number, else 0 (zero is a value, not missing)."""
+    return x if pi_ok(x) else 0
 
 
 def pi_zero():
     return {"v": PI_V, "off": 0, "id": None, "cwd": None, "started": None, "provider": None, "model": None,
             "tot": [0, 0, 0, 0], "snap": [0, 0, 0, 0], "by": {}, "turns": 0, "tools": 0, "tool": None,
-            "ctx": 0, "base": 0, "hist": [], "cost": 0.0}
+            "ctx": 0, "base": None, "hist": [], "cost": 0.0}
 
 
 def pi_tool(call):
     args = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
-    target = next((str(args[k]) for k in TOOL_ARGS if args.get(k)), "")
-    return ((call.get("name") or "tool") + " " + " ".join(target.split())[:40]).strip()
+    target = next((args[k] for k in TOOL_ARGS if isinstance(args.get(k), str) and args[k]), "")
+    name = call.get("name") if isinstance(call.get("name"), str) and call.get("name") else "tool"
+    return (name + " " + " ".join(target.split())[:40]).strip()
 
 
 def scan_pi(path, st, events):
@@ -47,48 +58,57 @@ def scan_pi(path, st, events):
             continue
         try:
             d = json.loads(line)
+            if not isinstance(d, dict):
+                continue
+            t = d.get("type")
+            if t == "session":
+                st["id"] = d["id"] if isinstance(d.get("id"), str) and d["id"] else st["id"]
+                st["cwd"] = d["cwd"] if isinstance(d.get("cwd"), str) and d["cwd"] else st["cwd"]
+                st["started"] = st["started"] or epoch_ms(d.get("timestamp"))
+            elif t == "model_change":
+                if isinstance(d.get("provider"), str) and d["provider"]:
+                    st["provider"] = d["provider"]
+                if st["model"] is None and isinstance(d.get("modelId"), str) and d["modelId"]:
+                    st["model"] = d["modelId"]
+            elif t == "message":
+                m = d.get("message") if isinstance(d.get("message"), dict) else {}
+                u = m.get("usage") if isinstance(m.get("usage"), dict) else {}
+                if m.get("role") == "user":
+                    st["snap"] = list(st["tot"])  # a turn starts here: turn = totals since this prompt
+                    if events is not None and b"<hc from=" in line:
+                        c = m.get("content")
+                        text = c if isinstance(c, str) else "".join(
+                            x["text"] for x in c if isinstance(x, dict) and x.get("type") == "text"
+                            and isinstance(x.get("text"), str)) if isinstance(c, list) else ""
+                        ev = hc_message(text, d.get("timestamp"), d.get("id"), st["id"] or "?")
+                        if ev:
+                            events.append(ev)
+                elif m.get("role") == "assistant" and u:
+                    raw = [u.get(k) for k in ("input", "output", "cacheRead", "cacheWrite")]
+                    if not any(pi_ok(v) for v in raw):
+                        continue  # no usable counter at all: a malformed usage is not a request
+                    row = [pi_num(v) for v in raw]
+                    st["turns"] += 1
+                    st["tot"] = [a + b for a, b in zip(st["tot"], row)]
+                    if isinstance(m.get("provider"), str) and m["provider"]:
+                        st["provider"] = m["provider"]
+                    if isinstance(m.get("model"), str) and m["model"]:
+                        st["model"] = m["model"]
+                    if st["model"]:
+                        st["by"][st["model"]] = [a + b for a, b in zip(st["by"].get(st["model"], [0, 0, 0, 0]), row)]
+                    tt = u.get("totalTokens")
+                    st["ctx"] = pi_num(tt) if isinstance(tt, (int, float)) and not isinstance(tt, bool) else sum(row)
+                    if st["base"] is None:
+                        st["base"] = row[0] + row[2] + row[3]
+                    st["hist"] = (st["hist"] + [st["ctx"]])[-24:]
+                    cost = (u.get("cost") or {}).get("total") if isinstance(u.get("cost"), dict) else None
+                    st["cost"] += pi_num(cost)
+                    for c in m.get("content") if isinstance(m.get("content"), list) else []:
+                        if isinstance(c, dict) and c.get("type") == "toolCall":
+                            st["tools"] += 1
+                            st["tool"] = pi_tool(c)
         except Exception:
-            continue  # a half-written or unknown line says nothing about the session
-        if not isinstance(d, dict):
-            continue
-        t = d.get("type")
-        if t == "session":
-            st["id"] = d.get("id") or st["id"]
-            st["cwd"] = d.get("cwd") or st["cwd"]
-            st["started"] = st["started"] or epoch_ms(d.get("timestamp"))
-        elif t == "model_change":
-            st["provider"] = d.get("provider") or st["provider"]
-            st["model"] = d.get("modelId") or st["model"]
-        elif t == "message":
-            m = d.get("message") if isinstance(d.get("message"), dict) else {}
-            u = m.get("usage") if isinstance(m.get("usage"), dict) else {}
-            if m.get("role") == "user":
-                st["snap"] = list(st["tot"])  # a turn starts here: turn = totals since this prompt
-                if events is not None and b"<hc from=" in line:
-                    c = m.get("content")
-                    text = c if isinstance(c, str) else "".join(
-                        x.get("text") or "" for x in c if isinstance(x, dict) and x.get("type") == "text") if isinstance(c, list) else ""
-                    ev = hc_message(text, d.get("timestamp"), d.get("id"), st["id"] or "?")
-                    if ev:
-                        events.append(ev)
-            elif m.get("role") == "assistant" and u:
-                st["turns"] += 1
-                row = [u.get("input") or 0, u.get("output") or 0, u.get("cacheRead") or 0, u.get("cacheWrite") or 0]
-                st["tot"] = [a + b for a, b in zip(st["tot"], row)]
-                st["provider"] = m.get("provider") or st["provider"]
-                st["model"] = m.get("model") or st["model"]
-                if st["model"]:
-                    st["by"][st["model"]] = [a + b for a, b in zip(st["by"].get(st["model"], [0, 0, 0, 0]), row)]
-                st["ctx"] = u.get("totalTokens") or sum(row)
-                st["base"] = st["base"] or (row[0] + row[2] + row[3])
-                st["hist"] = (st["hist"] + [st["ctx"]])[-24:]
-                cost = (u.get("cost") or {}).get("total") if isinstance(u.get("cost"), dict) else None
-                if isinstance(cost, (int, float)):
-                    st["cost"] += cost
-                for c in m.get("content") or []:
-                    if isinstance(c, dict) and c.get("type") == "toolCall":
-                        st["tools"] += 1
-                        st["tool"] = pi_tool(c)
+            continue  # a malformed or unknown line says nothing about the session
 
 
 def pi_windows(home):
@@ -98,7 +118,10 @@ def pi_windows(home):
     for pname, cfg in (providers.items() if isinstance(providers, dict) else []):
         models = cfg.get("models") if isinstance(cfg, dict) else None
         for m in models if isinstance(models, list) else []:
-            if isinstance(m, dict) and m.get("id") and isinstance(m.get("contextWindow"), int):
+            # a list-valued model id would be an unhashable key and a non-int window no limit: both are skipped
+            if (isinstance(pname, str) and isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]
+                    and isinstance(m.get("contextWindow"), int) and not isinstance(m["contextWindow"], bool)
+                    and m["contextWindow"] > 0):
                 out[(pname, m["id"])] = m["contextWindow"]
     return out
 
@@ -150,12 +173,15 @@ class PiProvider(Provider):
                 model = st["model"] or "pi"
                 out.append({"agent": "pi", "cache_key": key, "pid": None, "session": st["id"], "cwd": st["cwd"],
                             "started": st["started"], "mtime": mtime,
-                            "account": {"kind": "api", "label": (st["provider"] or "pi").upper(),
+                            "account": {"kind": "api",
+                                        "label": st["provider"].upper() if isinstance(st["provider"], str) and st["provider"] else "PI",
                                         "email": None, "org": None},
                             "in": tot[0], "out": tot[1], "cache_read": tot[2], "cache_write": tot[3],
+                            # the whole turn is attributed to the newest model (an approximation: a turn can span a model change)
                             "turn": {"in": turn[0], "out": turn[1], "cr": turn[2], "cw": turn[3], "by": {model: turn}},
                             "turns": st["turns"], "tools": st["tools"], "model": st["model"], "ctx": st["ctx"],
-                            "base": st["base"], "hist": st["hist"], "tool": st["tool"],
+                            "base": st["base"] if st["base"] is not None else 0,
+                            "hist": st["hist"], "tool": st["tool"],
                             "by_model": st["by"] or {model: list(tot)},
                             "window": windows.get((st["provider"], st["model"])) if st["model"] else None,
                             "cost_usd": st["cost"] if st["turns"] else None,
