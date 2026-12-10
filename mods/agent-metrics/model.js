@@ -124,9 +124,10 @@ export const normPath = (p) => (p ?? "").replaceAll("\\", "/").replace(/^\/\/wsl
 
 // Pairs terminals with collector sessions. Pure: everything it needs about the terminals is passed in.
 //   sessions: the collector's list; list: [{ address, depth }]; created: address -> created_ms;
-//   titleOf(address): the terminal's title; folderOf(address): its normalized folder; kinds: address -> "claude" | "codex".
+//   titleOf(address): the terminal's title; folderOf(address): its normalized folder; kinds: address -> "claude" | "codex";
+//   rolled: address -> ms a /new was sent there (pi starts a fresh session in the same terminal).
 // Returns { address: session }.
-export function matchSessions(sessions, list, { created, titleOf, folderOf, kinds }) {
+export function matchSessions(sessions, list, { created, titleOf, folderOf, kinds, rolled }) {
   const out = {}, used = new Set();
   // 0) Same title: Claude Code sets the terminal title to its session title (ai-title, or the /rename),
   // which survives restarts and resumes, when terminal creation times say nothing. Sub-agents first, so
@@ -136,11 +137,24 @@ export function matchSessions(sessions, list, { created, titleOf, folderOf, kind
   const fits = (addr, s) => !kinds[addr] || kinds[addr] === (s.agent ?? "claude");
   // Codex titles its terminal "<thread name> | <folder>"; Claude Code uses the session title as is.
   const sameTitle = (term, sess) => Boolean(sess) && (term === sess || term.startsWith(sess + " | "));
+  // A rolled pi terminal pairs the newest session in its folder that started around/after the /new;
+  // the older session's file is still discoverable, so the other rules would keep it. Until such a
+  // session shows up the terminal stays unpaired (no fallback to the stale one). Skipped by every
+  // rule below, so several pi terminals in one folder stay separate.
+  const rolledSet = new Set(list.filter((a) => rolled?.[a.address]).map((a) => a.address));
+  for (const a of list) {
+    const r = rolled?.[a.address];
+    if (!r) continue;
+    const here = folderOf(a.address);
+    const s = sessions.filter((s) => !used.has(s.session) && fits(a.address, s) && here && normPath(s.cwd) === here && (s.started ?? 0) >= r - 10000)
+      .sort((x, y) => (y.mtime ?? 0) - (x.mtime ?? 0))[0];
+    if (s) { out[a.address] = s; used.add(s.session); }
+  }
   // Two sessions can share a title (two agents named after the same AGENTS.md). Pair title plus folder
   // first, then title alone, so a terminal in that folder isn't robbed by one elsewhere with the newer mtime.
   for (const sameFolder of [true, false]) {
     for (const a of [...list].sort((x, y) => y.depth - x.depth)) {
-      if (out[a.address]) continue;
+      if (out[a.address] || rolledSet.has(a.address)) continue;
       const t = clean(titleOf(a.address)), here = folderOf(a.address);
       if (!t || (sameFolder && !here)) continue;
       const s = sessions.filter((s) => !used.has(s.session) && fits(a.address, s) && sameTitle(t, clean(s.title)) && (!sameFolder || normPath(s.cwd) === here))
@@ -151,14 +165,14 @@ export function matchSessions(sessions, list, { created, titleOf, folderOf, kind
   // Terminals started together launch their agents in the same order, so pair them in order:
   // the earliest unused session that started within a minute after each terminal's creation.
   const byStart = [...sessions].sort((x, y) => x.started - y.started);
-  for (const a of [...list].filter((a) => created[a.address] && !out[a.address]).sort((x, y) => created[x.address] - created[y.address])) {
+  for (const a of [...list].filter((a) => created[a.address] && !out[a.address] && !rolledSet.has(a.address)).sort((x, y) => created[x.address] - created[y.address])) {
     const c = created[a.address];
     const s = byStart.find((s) => !used.has(s.session) && fits(a.address, s) && s.started - c >= -2000 && s.started - c < 60000);
     if (s) { out[a.address] = s; used.add(s.session); }
   }
   // Last: the newest unused session running in the same folder (an agent typed into a shell).
   for (const a of list) {
-    if (out[a.address]) continue;
+    if (out[a.address] || rolledSet.has(a.address)) continue;
     const here = folderOf(a.address);
     const cand = sessions.filter((s) => !used.has(s.session) && fits(a.address, s) && here && normPath(s.cwd) === here).sort((x, y) => (y.mtime ?? 0) - (x.mtime ?? 0))[0];
     if (cand) { out[a.address] = cand; used.add(cand.session); }

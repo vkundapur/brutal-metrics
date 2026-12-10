@@ -64,6 +64,7 @@ export default class AgentMetrics extends View {
     this.data = null;      // last collector output
     this.error = null;
     this.created = {};     // terminal address -> created_ms (never changes)
+    this.rolled = {};      // pi terminal address -> ms the last /new was sent, for session pairing
     this.width = 300;
     this.busy = false;
     this.tick = 0; this.anim = false;
@@ -168,7 +169,7 @@ export default class AgentMetrics extends View {
       || panes().find((p) => p.terminal === addr)?.title
       || terminals().find((x) => x.address === addr)?.title;
     const folderOf = (addr) => normPath(cwds[addr] ?? terminals().find((x) => x.address === addr)?.cwd);
-    return matchSessions(this.data?.sessions ?? [], list, { created: this.created, titleOf, folderOf, kinds });
+    return matchSessions(this.data?.sessions ?? [], list, { created: this.created, titleOf, folderOf, kinds, rolled: this.rolled });
   }
 
   // Brutalist summary: big mono numbers, thick borders, solid blocks. Turns red and blinks when someone is needed.
@@ -421,6 +422,9 @@ export default class AgentMetrics extends View {
           cx.stop_propagation();
           if (armed) {
             this.armed = null;
+            // /new starts a fresh pi session in the same terminal; the old one keeps writing its file, so
+            // pairing must switch to the session that starts after this moment (see matchSessions).
+            if (r.kind === "pi") this.rolled[r.a.address] = Date.now();
             hc(["send", r.a.address, cmd]).catch((e) => { this.error = String(e?.message ?? e); });
           } else {
             this.armed = { address: r.a.address, at: Date.now() };

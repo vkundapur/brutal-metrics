@@ -233,7 +233,7 @@ class ProviderTests(unittest.TestCase):
         s = self.by_session(out, BID)
         self.assertEqual((s["model"], s["window"]), ("claude-sonnet-4-6", None))
         self.assertEqual((s["in"], s["turns"]), (10, 1))
-        self.assertEqual(s["cost_usd"], 0)  # usage without a cost line
+        self.assertEqual(s["cost_usd"], None)  # usage without a cost line: unknown, not zero
         self.assertEqual(err, "")
 
     def test_pi_hc_event(self):
@@ -333,6 +333,25 @@ class ProviderTests(unittest.TestCase):
         out, err = run(self.base)
         s = self.by_session(out, sid)
         self.assertEqual((s["model"], s["window"]), ("glm-5.2", 200000))  # the last assistant's model wins
+        self.assertEqual(s["account"]["label"], "OPENCODE-GO")
+        self.assertEqual(err, "")
+
+    def test_pi_model_change_from_another_provider_keeps_the_running_one(self):
+        other = os.path.join(self.base, "other")
+        build_pi(other)
+        sid = "3f000000-0000-4000-8000-000000000008"
+        write_lines(os.path.join(other, ".pi", "agent", "sessions", "F%3A%5Cwork%5Cproj", pi_name(sid)), [
+            {"type": "session", "version": 3, "id": sid, "timestamp": iso(T0), "cwd": "F:\\work\\proj"},
+            {"type": "model_change", "id": "m1", "provider": "opencode-go", "modelId": "glm-5.2"},
+            pi_assistant(1, pi_usage(100, 10, 0, 0, 0.1)),
+            {"type": "model_change", "id": "m2", "provider": "otherprov", "modelId": "other-m"}])
+        write_json(os.path.join(other, ".pi", "agent", "models.json"), {"providers": {
+            "opencode-go": {"models": [{"id": "glm-5.2", "contextWindow": 200000}]},
+            "otherprov": {"models": [{"id": "other-m", "contextWindow": 100000}]}}})
+        out, err = run(self.base)
+        s = self.by_session(out, sid)
+        # a late model_change sets no model, so it sets no provider either: the pair stays glm-5.2/opencode-go
+        self.assertEqual((s["model"], s["window"]), ("glm-5.2", 200000))
         self.assertEqual(s["account"]["label"], "OPENCODE-GO")
         self.assertEqual(err, "")
 

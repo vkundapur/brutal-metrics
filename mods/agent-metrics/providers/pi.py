@@ -16,7 +16,7 @@ import glob, json, math, os, sys, time
 from . import Provider
 from .common import LIVE_S, epoch_ms, hc_message, mcp_names, read_json, sibling_homes
 
-PI_V = "pi2"      # cache layout of a pi entry
+PI_V = "pi3"      # cache layout of a pi entry
 TOOL_ARGS = ("command", "path", "file_path")  # a toolCall's argument naming what it works on
 
 
@@ -33,7 +33,7 @@ def pi_num(x):
 def pi_zero():
     return {"v": PI_V, "off": 0, "id": None, "cwd": None, "started": None, "provider": None, "model": None,
             "tot": [0, 0, 0, 0], "snap": [0, 0, 0, 0], "by": {}, "turns": 0, "tools": 0, "tool": None,
-            "ctx": 0, "base": None, "hist": [], "cost": 0.0}
+            "ctx": 0, "base": None, "hist": [], "cost": 0.0, "costed": False}
 
 
 def pi_tool(call):
@@ -66,10 +66,11 @@ def scan_pi(path, st, events):
                 st["cwd"] = d["cwd"] if isinstance(d.get("cwd"), str) and d["cwd"] else st["cwd"]
                 st["started"] = st["started"] or epoch_ms(d.get("timestamp"))
             elif t == "model_change":
-                if isinstance(d.get("provider"), str) and d["provider"]:
-                    st["provider"] = d["provider"]
+                # the provider is set together with the model, so a late model_change alone keeps the running one
                 if st["model"] is None and isinstance(d.get("modelId"), str) and d["modelId"]:
                     st["model"] = d["modelId"]
+                    if isinstance(d.get("provider"), str) and d["provider"]:
+                        st["provider"] = d["provider"]
             elif t == "message":
                 m = d.get("message") if isinstance(d.get("message"), dict) else {}
                 u = m.get("usage") if isinstance(m.get("usage"), dict) else {}
@@ -102,7 +103,9 @@ def scan_pi(path, st, events):
                         st["base"] = row[0] + row[2] + row[3]
                     st["hist"] = (st["hist"] + [st["ctx"]])[-24:]
                     cost = (u.get("cost") or {}).get("total") if isinstance(u.get("cost"), dict) else None
-                    st["cost"] += pi_num(cost)
+                    if pi_ok(cost):
+                        st["cost"] += cost
+                        st["costed"] = True  # an explicit cost.total of 0 is a value; a missing one is not
                     for c in m.get("content") if isinstance(m.get("content"), list) else []:
                         if isinstance(c, dict) and c.get("type") == "toolCall":
                             st["tools"] += 1
@@ -184,7 +187,7 @@ class PiProvider(Provider):
                             "hist": st["hist"], "tool": st["tool"],
                             "by_model": st["by"] or {model: list(tot)},
                             "window": windows.get((st["provider"], st["model"])) if st["model"] else None,
-                            "cost_usd": st["cost"] if st["turns"] else None,
+                            "cost_usd": st["cost"] if st["turns"] and st["costed"] else None,
                             "title": None, "config": config, "plan": None})
         return out
 

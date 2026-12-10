@@ -110,6 +110,33 @@ test("last resort: the newest unused session in the same folder", () => {
   assert.equal(out.t1.session, "new");
 });
 
+test("rollover: /new moves a pi terminal to the session that starts after it", () => {
+  // both session files stay discoverable; created-time pairing would keep the old one
+  const sessions = [
+    { session: "old", title: "", cwd: "/p", mtime: 100, started: 1000 },
+    { session: "new", title: "", cwd: "/p", mtime: 101, started: 121_000 },
+  ];
+  const out = M.matchSessions(sessions, [{ address: "t1", depth: 0 }],
+    ctx({ created: { t1: 900 }, folderOf: () => "/p", rolled: { t1: 120_000 } }));
+  assert.equal(out.t1.session, "new");
+  // until the new session shows up the terminal stays unpaired instead of falling back to the old one
+  const none = M.matchSessions(sessions, [{ address: "t1", depth: 0 }],
+    ctx({ created: { t1: 900 }, folderOf: () => "/p", rolled: { t1: 200_000 } }));
+  assert.deepEqual(none, {});
+});
+
+test("rollover: another pi terminal in the folder keeps its own session", () => {
+  const sessions = [
+    { session: "old", title: "", cwd: "/p", mtime: 100, started: 1000 },
+    { session: "new", title: "", cwd: "/p", mtime: 101, started: 121_000 },
+  ];
+  const list = [{ address: "t1", depth: 0 }, { address: "t2", depth: 0 }];
+  const out = M.matchSessions(sessions, list,
+    ctx({ created: { t1: 900, t2: 950 }, folderOf: () => "/p", rolled: { t1: 120_000 } }));
+  assert.equal(out.t1.session, "new");
+  assert.equal(out.t2.session, "old");
+});
+
 test("kindInfo: every agent kind has a name and a logo that exists", async () => {
   const fs = await import("node:fs");
   const path = await import("node:path");
