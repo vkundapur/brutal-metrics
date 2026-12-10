@@ -39,7 +39,9 @@ use (Codex), and how full its context window is. No financial cost is shown.
   simulating traffic.
 - **Files panel**: a lazy file tree of the focused pane's folder, with git
   status marks and a read-only preview.
-- **Files**, **Metrics** and **Flow** buttons in the tab bar open the side panel. Each
+- **Simulator tab**: a live mirror of the booted simulator's screen, refreshed
+  about once a second. It never sends taps or keys. macOS with Xcode only.
+- **Files**, **Metrics**, **Flow** and **Simulator** buttons in the tab bar open the side panel. Each
   space remembers which one was open.
 
 ## Install
@@ -53,7 +55,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/col
 To install it by hand:
 
 1. Copy `layouts/brutal-metrics.json` to `~/.config/herdr-app/layouts/`.
-2. Copy the five folders in `mods/` (`agent-metrics`, `agents-metrics`, `tabs-metrics`, `files-metrics`, `agent-flow`) to `~/.config/herdr-app/mods/`.
+2. Copy the six folders in `mods/` (`agent-metrics`, `agents-metrics`, `tabs-metrics`, `files-metrics`, `agent-flow`, `sim-preview`) to `~/.config/herdr-app/mods/`.
 3. Switch to the layout with `ctrl-shift-l`, or run
    `herdr-app do layout.switch '{"name":"brutal-metrics"}'`.
 
