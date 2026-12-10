@@ -327,7 +327,7 @@ export default class AgentMetrics extends View {
     const walk = (addr, depth) => {
       for (const x of all.filter((x) => x.parent === addr && x.state === "live" && !placed.has(x.address))) {
         placed.add(x.address);
-        list.push({ address: x.address, status: x.status, focused: false, depth, name: paneName(x.address) || x.name });
+        list.push({ address: x.address, status: x.status, focused: false, depth, name: paneName(x.address) || x.name || x.address });
         walk(x.address, depth + 1);
       }
     };
@@ -380,7 +380,7 @@ export default class AgentMetrics extends View {
     const ACCT = "#7f8f9a"; // account tag: a cool, dim slate between the palette's #7a8076 and #95a7a7
     const label = (r) => r.state === "blocked" ? "NEEDS YOU"
       : r.state === "waiting" ? `WAITING ${r.kids.length}`
-      : r.state.toUpperCase();
+      : String(r.state ?? "idle").toUpperCase();
 
     const stamp = (r) => {
       const c = color[r.state] ?? t.dim, solid = r.state === "blocked" || r.state === "waiting" || r.state === "working";
