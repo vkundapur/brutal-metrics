@@ -5,7 +5,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, HoverCard } from "gpui-base";
 import { avatar, animated } from "./avatar.js";
 import { SCOPE_KEY, SCOPES, normDir, inScope } from "./scope.js";
-import { HIGH, detailOf, detailRows, winOf, kindOfApp, kindInfo, isCodex, fmt, moneyOf, costTip, sessionCost, acctName, acctKey, turnOf, wslPath, turnsLeft, age, normPath, matchSessions } from "./model.js";
+import { HIGH, detailOf, detailRows, winOf, kindOfApp, kindInfo, isCodex, fmt, moneyOf, costTipOf, sessionCost, acctName, acctKey, turnOf, wslPath, turnsLeft, age, normPath, matchSessions } from "./model.js";
 import { spaces, agents, terminals, panes, focused, exec, hc, appHome, home, window, theme, run, shared, setShared, settings, props as blockProps, openOverlay, closeOverlay } from "herdr";
 
 // Feed for the Flow tab (agent-flow): the collector's message events, `to` resolved here by match().
@@ -275,9 +275,11 @@ export default class AgentMetrics extends View {
       .hover((s) => s.border_color(t.foreground).text_color(primary ? t.background : t.foreground))
       .tooltip(tip).on_click((_e, cx) => { cx.stop_propagation(); fn(cx); }).child(label);
     const send = (text) => hc(["send", this.addr, text]).catch((e) => { this.error = String(e?.message ?? e); });
-    const SEGS = 24, win = d?.win || 200000, nBase = d?.base ? Math.max(1, Math.round((d.base / win) * SEGS)) : 0;
-    const nUsed = d ? Math.min(SEGS, Math.max(nBase, Math.round((d.ctx / win) * SEGS))) : 0;
-    const full = d && d.ctx / win >= HIGH;
+    const SEGS = 24, win = d?.win ?? null;
+    // Unknown window (pi model with no models.json entry): no limit to fill against, so free segments only.
+    const nBase = d && win !== null && d.base ? Math.max(1, Math.round((d.base / win) * SEGS)) : 0;
+    const nUsed = d && win !== null ? Math.min(SEGS, Math.max(nBase, Math.round((d.ctx / win) * SEGS))) : 0;
+    const full = d && win !== null && d.ctx / win >= HIGH;
     const c = { blocked: t.blocked, working: t.working, done: t.done, idle: t.dim }[status] ?? t.dim;
     return v_flex().id("detail-root").size_full().bg(t.surface).p(16).gap(10)
       .child(h_flex().items_center().gap(8)
@@ -362,7 +364,7 @@ export default class AgentMetrics extends View {
     // Space-wide cache hit (same formula as a card) and the fullest context among its agents.
     const cs = rows.filter((r) => r.s);
     const cachePct = Math.round((cs.reduce((x, r) => x + r.u.cache_read, 0) / Math.max(1, cs.reduce((x, r) => x + r.u.in + r.u.cache_read + r.u.cache_write, 0))) * 100);
-    const ctxPct = cs.reduce((x, r) => Math.max(x, r.s.ctx / winOf(r.s)), 0);
+    const ctxPct = cs.filter((r) => winOf(r.s) !== null).reduce((x, r) => Math.max(x, r.s.ctx / winOf(r.s)), 0);
     // What the space's folders have configured: the union over its agents, so a shared user setting counts once.
     const names = (k) => [...new Set(cs.flatMap((r) => r.s.config?.[k] ?? []))];
     const cfg = { plugins: names("plugins").length, mcp: names("mcp").length, hooks: names("hooks").length };
@@ -394,9 +396,10 @@ export default class AgentMetrics extends View {
     const BASE_C = "#7a8076", CONV_C = "#b09270", HIGH_C = "#95553a", FREE_C = "#1d1e19";
     const bar = (r) => {
       const ctx = r.s?.ctx ?? 0, win = winOf(r.s), base = Math.min(r.s?.base ?? 0, ctx);
-      const nBase = base > 0 ? Math.max(1, Math.round((base / win) * SEGS)) : 0;
-      const nUsed = Math.min(SEGS, Math.max(nBase, Math.round((ctx / win) * SEGS)));
-      const conv = ctx / win >= HIGH ? HIGH_C : CONV_C;
+      // Unknown window (pi model with no models.json entry): no limit to fill against, so free segments only.
+      const nBase = win === null ? 0 : base > 0 ? Math.max(1, Math.round((base / win) * SEGS)) : 0;
+      const nUsed = win === null ? 0 : Math.min(SEGS, Math.max(nBase, Math.round((ctx / win) * SEGS)));
+      const conv = win !== null && ctx / win >= HIGH ? HIGH_C : CONV_C;
       return h_flex().h(5).w_full().gap(2).children(Array.from({ length: SEGS }, (_, i) =>
         div().flex_1().h_full().bg(i < nBase ? BASE_C : i < nUsed ? conv : FREE_C)));
     };
@@ -441,7 +444,7 @@ export default class AgentMetrics extends View {
 
     const row = (r) => {
       const c = color[r.state] ?? t.dim, hot = r.state === "blocked", s = r.s, ctx = s?.ctx ?? 0;
-      const ink = hot ? c : t.foreground, win = winOf(s), pct = s ? ctx / win : 0;
+      const ink = hot ? c : t.foreground, win = winOf(s), pct = s && win !== null ? ctx / win : 0;
       // Codex: the share of the plan's rate limit used (its primary window).
       const plan = isCodex(s) ? s.plan : null;
       const planPct = plan?.used != null ? Math.round(plan.used) : null;
@@ -485,7 +488,7 @@ export default class AgentMetrics extends View {
             .when(Boolean(s), (el) => {
               // Narrow panels: context and the right-hand figure always show; the secondary items give way first,
               // elapsed time, then turns left, then cache (estimated mono widths against the room).
-              const ctxTxt = `${fmt(ctx)}/${fmt(win)}`, rightTxt = isCodex(s) ? (planPct === null ? "—" : `${planPct}%`) : this.view === "cost" ? (r.priced ? moneyOf(r.usd, r.est) : "—") : fmt(r.u.in + r.u.out + r.u.cache_write);
+              const ctxTxt = win === null ? fmt(ctx) : `${fmt(ctx)}/${fmt(win)}`, rightTxt = isCodex(s) ? (planPct === null ? "—" : `${planPct}%`) : this.view === "cost" ? (r.priced ? moneyOf(r.usd, r.est) : "—") : fmt(r.u.in + r.u.out + r.u.cache_write);
               const extras = [
                 { txt: `⚡${cache}%`, el: div().flex_none().child(`⚡${cache}%`) },
                 left !== null && { txt: `~${left > 99 ? "99+" : left}T`, el: div().flex_none().text_color(left <= 10 ? "#b09270" : t.muted).font_bold().child(`~${left > 99 ? "99+" : left}T`) },
@@ -499,7 +502,7 @@ export default class AgentMetrics extends View {
               .child(div().flex_none().font_bold().text_color(pct >= HIGH ? t.blocked : ink).child(ctxTxt))
               .child(h_flex().flex_1().min_w(0).gap(8).items_baseline().overflow_hidden().children(keep.map((x) => x.el)))
               .when(!isCodex(s), (e) => e.child(div().flex_none().id(`tok-${r.a.address}`).text_size(15).font_black().text_color(t.foreground)
-                .tooltip(this.view === "cost" ? (r.priced ? costTip(r.est) : "No price for this agent: it reports no cost") : "Tokens (input + output + cache writes) of the selected view").child(rightTxt)))
+                .tooltip(this.view === "cost" ? (r.priced ? costTipOf(s, r.est) : "No price for this agent: it reports no cost") : "Tokens (input + output + cache writes) of the selected view").child(rightTxt)))
               .when(isCodex(s), (e) => e.child(div().flex_none().id(`plan-${r.a.address}`).text_size(15).font_black().text_color(planPct >= 80 ? t.blocked : t.foreground)
                 .tooltip(`${plan?.type ? plan.type.toUpperCase() + " plan" : "Plan"}: ${planPct ?? "?"}% of the ${plan?.window_min ? Math.round(plan.window_min / 1440) + "-day" : ""} limit used`)
                 .child(planPct === null ? "—" : `${planPct}%`)));
@@ -523,14 +526,16 @@ export default class AgentMetrics extends View {
     const headline = loading ? "READING…" : this.error && !this.data ? "READ FAILED" : rows.length === 0 ? "NO AGENTS" : working > 0 ? `${working} WORKING` : "ALL IDLE";
     const nm = (r) => r.name.toUpperCase();
     const tokOf = (r) => (r.u ? r.u.in + r.u.out + r.u.cache_write : 0);
+    // A session with no window (pi without a models.json entry) sorts after those that have one.
+    const ctxPctOf = (s) => { const w = winOf(s); return w === null ? -1 : s.ctx / w; };
     const costView = this.view === "cost";
     const tips = loading ? {} : {
       figure: rows.filter((r) => r.s && !(costView && !r.priced)).sort((x, y) => (costView ? y.usd - x.usd : tokOf(y) - tokOf(x)))
         .map((r) => [nm(r), costView ? moneyOf(r.usd, r.est) : fmt(tokOf(r))]),
       agents: rows.map((r) => [nm(r), label(r)]),
       cache: cs.map((r) => [nm(r), `${Math.round((r.u.cache_read / Math.max(1, r.u.in + r.u.cache_read + r.u.cache_write)) * 100)}%`]),
-      ctx: [...cs].sort((x, y) => y.s.ctx / winOf(y.s) - x.s.ctx / winOf(x.s))
-        .map((r) => [nm(r), `${fmt(r.s.ctx)}/${fmt(winOf(r.s))} · ${Math.round((r.s.ctx / winOf(r.s)) * 100)}%`]),
+      ctx: [...cs].sort((x, y) => ctxPctOf(y.s) - ctxPctOf(x.s))
+        .map((r) => [nm(r), winOf(r.s) === null ? fmt(r.s.ctx) : `${fmt(r.s.ctx)}/${fmt(winOf(r.s))} · ${Math.round((r.s.ctx / winOf(r.s)) * 100)}%`]),
       plugins: names("plugins").map((n) => [n, ""]), mcp: names("mcp").map((n) => [n, ""]), hooks: names("hooks").map((n) => [n, ""]),
     };
 

@@ -135,3 +135,21 @@ test("sessionCost: the agent's own cost, the Claude table, or none", () => {
   assert.equal(M.sessionCost({ agent: "claude", by_model: { "claude-sonnet-5-5": [1_000_000, 0, 0, 0, 0] } }).estimated, false);
   assert.equal(M.sessionCost(null), null);
 });
+
+test("winOf: pi reports its own window only, other agents keep today's rule", () => {
+  assert.equal(M.winOf({ agent: "pi", ctx: 10 }), null);                 // no models.json entry: no window is invented
+  assert.equal(M.winOf({ agent: "pi", ctx: 10, window: 200_000 }), 200_000);
+  assert.equal(M.winOf({ agent: "claude", ctx: 150_000 }), 200_000);     // Claude keeps the inferred window
+  assert.equal(M.winOf({ agent: "grok", ctx: 10 }), 200_000);
+});
+
+test("turnsLeft: null without a window", () => {
+  assert.equal(M.turnsLeft({ agent: "pi", ctx: 10, hist: [1, 5, 10] }), null);
+});
+
+test("costTipOf: the agent's own cost says so, the table cost keeps COST_TIP", () => {
+  assert.equal(M.costTipOf({ agent: "pi", cost_usd: 0.25 }, false), M.AGENT_COST_TIP);
+  assert.equal(M.costTipOf({ agent: "grok", cost_usd: 0.5 }, false), M.AGENT_COST_TIP);
+  assert.equal(M.costTipOf({ agent: "claude" }, false), M.COST_TIP);
+  assert.equal(M.costTipOf({ agent: "claude" }, true), M.COST_TIP + ". Estimated: a model here has no list price in the table, so its family's price is used");
+});
