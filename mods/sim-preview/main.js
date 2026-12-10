@@ -121,7 +121,9 @@ export default class Simulator extends View {
     if (this.error) return this.note(t, this.error, true);
     if (this.frameUdid !== device.udid || !this.aspect) return this.note(t, connectingText(device.name));
     // The panel width, unless that would push the name and the age of the frame under it off the panel.
-    const avail = Math.max(80, this.height - 2 * PAD - 26);
+    // Room below the picker (42 + 1 border, plus the open list: 32 per row up to 220, + 1 border).
+    const picker = 43 + (this.picking ? Math.min(32 * this.devices.length, 220) + 1 : 0);
+    const avail = Math.max(80, this.height - picker - 2 * PAD - 26);
     const w = Math.max(80, Math.floor(Math.min(this.width - 2 * PAD, avail * this.aspect))), h = Math.round(w / this.aspect);
     const age = Math.max(0, Math.round((Date.now() - this.frameAt) / 1000));
     return v_flex().flex_1().min_h(0).pt(PAD).items_center()
