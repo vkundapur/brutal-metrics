@@ -24,7 +24,7 @@
 // LICENSE-herdr-simulator.txt).
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { theme, appHome, shared, setShared, nextCommand, props, layout, window, spaces, run, checking } from "herdr";
+import { theme, appHome, shared, setShared, nextCommand, props, layout, window, spaces, run, checking, exec } from "herdr";
 import net from "net";
 import { writeFile } from "fs/promises";
 import { Buffer } from "buffer";
@@ -118,14 +118,16 @@ function claimPaneSlot() {
 // The device's frame from the helper, from its descriptor to its PNG on disk:
 // null for Android and for an Apple device whose helper has no chrome for it.
 async function fetchChrome(device, base) {
+  // The grid API sits at the helper's root, not under its /helper/<udid> path.
+  const root = new URL(base).origin;
   if (device.platform !== "ios") return null;
-  const api = await (await fetch(`${base}/grid/api`)).json();
-  const chrome = api.devices?.find((d) => d.udid === device.id)?.chrome ?? null;
+  const api = await (await fetch(`${root}/grid/api`)).json();
+  const chrome = api.devices?.find((d) => d.device === device.id)?.chrome ?? null;
   if (!chrome?.identifier || !chrome.compositeImage) return null;
   const query = `chrome=${encodeURIComponent(chrome.identifier)}&image=${encodeURIComponent(chrome.compositeImage)}`;
-  const res = await fetch(`${base}/grid/api/devicekit-chrome?${query}`);
-  if (!res.ok) return null;
-  await writeFile(`${appHome()}/${chromeFile(chrome.identifier)}`, Buffer.from(await res.arrayBuffer()));
+  // Herdr's fetch reads text only, so curl writes the PNG.
+  const r = await exec("curl", ["-sf", "-o", `${appHome()}/${chromeFile(chrome.identifier)}`, `${root}/grid/api/devicekit-chrome?${query}`]);
+  if (r.code !== 0) return null;
   return chrome;
 }
 
