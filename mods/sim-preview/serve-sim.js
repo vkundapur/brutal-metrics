@@ -2,6 +2,7 @@
 // MIT: see LICENSE-herdr-simulator.txt.
 import { exec } from "herdr";
 import { WebSocket } from "websocket";
+import { streamUrlOf } from "./helper-reply.js";
 
 // Run through an interactive login shell so npx resolves the same node the
 // person's terminals do; the login-only PATH can point at a different one.
@@ -53,8 +54,9 @@ export async function startHelper(device) {
   const listed = JSON.parse(await serveSim(["--list", "-q", device.id]));
   const running = listed.running ? (listed.streams ?? [listed]).find((s) => s.device === device.id) : null;
   const helper = running ?? JSON.parse(await serveSim(["--detach", "-q", device.id]));
-  const url = new URL(helper.streamUrl);
-  const base = helper.streamUrl.replace(/\/stream\.mjpeg$/, "");
+  const streamUrl = streamUrlOf(helper);
+  const url = new URL(streamUrl);
+  const base = streamUrl.replace(/\/stream\.mjpeg$/, "");
   return { device, host: url.hostname, port: Number(url.port), path: url.pathname, base, owned: !running, input: new Input(base) };
 }
 
