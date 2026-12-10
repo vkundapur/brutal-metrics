@@ -6,3 +6,11 @@ export function streamUrlOf(helper) {
   if (typeof url !== "string" || !url) throw new Error("serve-sim gave no stream address. Retrying…");
   return url;
 }
+
+// The last JSON line of serve-sim's output. The interactive login shell it runs in
+// can print terminal escapes (OSC sequences, such as iTerm2's shell integration)
+// on that same line, so they are stripped before matching.
+export function replyJson(stdout) {
+  const clean = stdout.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, "");
+  return clean.trim().split("\n").findLast((line) => line.startsWith("{")) ?? "{}";
+}

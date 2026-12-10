@@ -17,3 +17,12 @@ test("a helper reply without a streamUrl says so instead of Invalid URL", () => 
   assert.throws(() => H.streamUrlOf({}), { message });
   assert.throws(() => H.streamUrlOf({ streamUrl: "" }), { message });
 });
+
+test("the helper's JSON is found behind the login shell's terminal escapes", () => {
+  // An interactive zsh with iTerm2 shell integration prints OSC 1337 sequences on the
+  // JSON's own line, so a line-start match misses it and the stream address is lost.
+  const json = '{"running":true,"streamUrl":"http://127.0.0.1:3200/stream.mjpeg"}';
+  const stdout = "  banner art\n\x1b]1337;RemoteHost=me@host\x07\x1b]1337;CurrentDir=/Users/me\x07" + json + "\n";
+  assert.equal(H.replyJson(stdout), json);
+  assert.equal(H.replyJson("no json here\n"), "{}");
+});

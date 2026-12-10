@@ -2,7 +2,7 @@
 // MIT: see LICENSE-herdr-simulator.txt.
 import { exec } from "herdr";
 import { WebSocket } from "websocket";
-import { streamUrlOf } from "./helper-reply.js";
+import { streamUrlOf, replyJson } from "./helper-reply.js";
 
 // Run through an interactive login shell so npx resolves the same node the
 // person's terminals do; the login-only PATH can point at a different one.
@@ -45,7 +45,7 @@ const MODIFIERS = [["control", 224], ["shift", 225], ["alt", 226]];
 export async function serveSim(args) {
   const r = await exec("sh", ["-c", SERVE_SIM, "sh", ...args]);
   if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split("\n").pop() || "serve-sim failed");
-  return r.stdout.trim().split("\n").findLast((line) => line.startsWith("{")) ?? "{}";
+  return replyJson(r.stdout);
 }
 
 export async function startHelper(device) {
