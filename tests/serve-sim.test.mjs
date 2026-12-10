@@ -46,3 +46,16 @@ test("a failed write does not stop the ones after it", async () => {
   assert.deepEqual(sent, ["ok"]);
   assert.deepEqual(errors, ["x"]);
 });
+
+test("a move never jumps over a begin or end queued after it", async () => {
+  // Two quick gestures while the socket is busy: gesture 1's move must not take
+  // gesture 2's point, nor be sent after gesture 1 ended.
+  const sent = [];
+  const send = H.writeQueue(async (p) => { sent.push(p); await new Promise((r) => setTimeout(r, 20)); });
+  send("begin1");
+  send("move1", true);
+  send("end1");
+  send("begin2");
+  await send("move2", true);
+  assert.deepEqual(sent, ["begin1", "move1", "end1", "begin2", "move2"]);
+});

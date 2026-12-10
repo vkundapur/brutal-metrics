@@ -1018,7 +1018,7 @@ export default class Preview extends View {
       const maxH = this.size.height - this.barHeight() - 2 * PAD - GAP - 2 * BEZEL - 2;
       const maxW = this.size.width - 2 * PAD - 2 * BEZEL - 2;
       // The whole frame from Xcode fits the panel; without one, the thin bezel does.
-      const layout = frameLayout(this.chrome, maxW, maxH);
+      const layout = frameLayout(this.chrome, maxW, maxH, this.aspect);
       const screenH = Math.max(120, Math.min(maxH, maxW / this.aspect));
       const screenW = Math.round(screenH * this.aspect);
       // Corners from the short side, so a landscape screen keeps the phone's corners.

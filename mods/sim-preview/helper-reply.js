@@ -27,7 +27,8 @@ export function writeQueue(write, onError = () => {}) {
       return tail;
     }
     const slot = { payload };
-    if (latest) waiting = slot;
+    // An ordered write (begin, end, a key) ends the run of moves that may merge.
+    waiting = latest ? slot : null;
     tail = tail.then(() => {
       if (waiting === slot) waiting = null;
       return write(slot.payload);

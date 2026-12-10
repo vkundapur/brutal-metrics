@@ -7,10 +7,13 @@ const finite = (v) => typeof v === "number" && Number.isFinite(v);
 
 // Where the frame image and the stream go in a panel of panelWidth x panelHeight: the whole frame
 // fitted with its aspect kept, the stream in the frame's own screen opening.
-// Null when the descriptor or the panel has no usable numbers, so the caller draws its thin bezel.
-export function frameLayout(chrome, panelWidth, panelHeight) {
+// Null when the descriptor or the panel has no usable numbers, or when the stream's aspect
+// (width / height) is turned the other way from the frame (a rotated device), so the caller
+// draws its thin bezel.
+export function frameLayout(chrome, panelWidth, panelHeight, aspect) {
   const frame = chrome?.frame, screen = chrome?.screen;
   if (!positive(frame?.width) || !positive(frame?.height)) return null;
+  if (positive(aspect) && (aspect > 1) !== (frame.width > frame.height)) return null;
   if (!positive(panelWidth) || !positive(panelHeight)) return null;
   if (!finite(screen?.x) || !finite(screen?.y)) return null;
   if (!positive(screen?.width) || !positive(screen?.height)) return null;

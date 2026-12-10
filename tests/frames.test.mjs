@@ -63,3 +63,11 @@ test("nonsense numbers give null, never NaN", () => {
   // A wobbling radius only costs the corners.
   assert.equal(F.frameLayout(bad({ screenRadius: null }), 300, 700).radius, 0);
 });
+
+test("a landscape stream gets the thin bezel, not the portrait frame", () => {
+  // The cached chrome is portrait; after Rotate the stream is landscape and would be
+  // squeezed into the portrait screen opening.
+  const chrome = { frame: { width: 454, height: 908 }, screen: { x: 26, y: 17, width: 402, height: 874 }, screenRadius: 61 };
+  assert.equal(F.frameLayout(chrome, 300, 600, 874 / 402), null);
+  assert.ok(F.frameLayout(chrome, 300, 600, 402 / 874));
+});
