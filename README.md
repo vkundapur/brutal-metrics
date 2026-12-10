@@ -22,7 +22,8 @@ use (Codex), and how full its context window is. No financial cost is shown.
   - the context size against the window size, the cache hit rate, an
     estimate of turns left, and the time since the last turn;
   - the tool the agent is running;
-  - a `/COMPACT` button (one click) and a two-click `/CLEAR` button.
+  - a `/COMPACT` button (one click) and a two-click `/CLEAR` button (on a pi
+    card the two clicks send pi's `/new`, a new session, instead of `/clear`).
 - **Alerts**: when an agent needs you, the panel turns rust and shows a
   blinking `NEEDS YOU`. A parent waiting on its sub-agents shows `WAITING`.
 - **Pixel-art avatars**: each agent gets a random sprite, the same in the
@@ -144,8 +145,9 @@ Your own layout stays as it is. Press `ctrl-shift-l` to switch back.
 - It reads these pi files, without changing them: in `~/.pi/agent/sessions/<folder>/`, the
   `<time>_<id>.jsonl` session files (model, tokens and cost per request, tools, hc messages),
   `models.json` for the context window, and `mcp.json` and `settings.json` to count MCP
-  servers and packages. Its cost is the one pi reports, not a price table, and a model with no
-  `models.json` entry shows no window. Never `auth.json`.
+  servers and packages. Its cost is the one pi reports, not a price table. A model with no
+  `models.json` entry shows its context without a limit: no denominator, no percent and no
+  fill in the bar. Never `auth.json`.
 
   From the same transcripts and rollouts it also picks up the messages agents send each
   other with `hc send`. Each one arrives as a line starting with
@@ -160,15 +162,17 @@ Your own layout stays as it is. Press `ctrl-shift-l` to switch back.
   (`HERDR_METRICS_CACHE` points it at another file, for tests). It makes no
   network requests.
 - The mods run `hc get` and `hc send` (`/COMPACT` and `/CLEAR` send `/compact` and `/clear` to the
-  agent). They also run `git status` and a folder listing for the Files
+  agent; `/compact` goes to every agent, and on a pi card `/CLEAR` sends pi's `/new`, a new
+  session, instead). They also run `git status` and a folder listing for the Files
   panel.
 
 ## Notes
 
-- Cost lives in its own **COST** tab, never in the other two. It is an estimate: what the
-  session's tokens would cost on the Anthropic API at list price (the `PRICES` table in
-  `mods/agent-metrics/main.js`), not what a subscription bills. A model missing from the
-  table is priced as its family's current model and shows with a `~`. Tokens are input +
+- Cost lives in its own **COST** tab, never in the other two. For Claude it is an estimate:
+  what the session's tokens would cost on the Anthropic API at list price (the `PRICES` table
+  in `mods/agent-metrics/main.js`), not what a subscription bills. A model missing from the
+  table is priced as its family's current model and shows with a `~`. pi and Grok Build report
+  their own cost instead, so their cards show it as reported, not estimated. Tokens are input +
   output + cache writes. `node scripts/test-cost.mjs` checks the math.
 - Codex on a ChatGPT plan: its card shows the share of the plan's rate limit used
   in place of the token figure.
