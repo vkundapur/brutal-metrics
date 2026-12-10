@@ -44,37 +44,37 @@ export default class Simulator extends View {
     this.frameUdid = null;
     this.frameAt = 0;
     this.busy = false;
-    this.closed = false;
     cx.timer.every(LIST_MS, (cx) => this.check(cx));
     this.check(cx);
     cx.spawn((cx) => this.captureLoop(cx));
   }
 
-  async close() { this.closed = true; }
-
   async check(cx) {
     if (window()?.platform !== "macos") this.devices = null;
     else {
       const r = await exec("xcrun", ["simctl", "list", "devices", "booted", "-j"], { timeout: 10000 }).catch(() => null);
-      this.devices = r && r.code === 0 ? parseDevices(r.stdout) : null;
+      try { this.devices = r && r.code === 0 ? parseDevices(r.stdout) : null; } catch { this.devices = null; }
     }
     const { device, text } = deviceState(this.devices, this.stored);
-    // Another device: the last picture is not its, so the panel connects again.
-    if (device?.udid !== this.device?.udid) {
-      this.device = device;
-      this.error = null;
-      this.aspect = null;
-      this.frameUdid = null;
-    }
+    this.select(device);
     this.text = text;
     cx.notify();
   }
 
+  // Another device: the last picture is not its, so the panel connects again.
+  select(device) {
+    if (device?.udid === this.device?.udid) return;
+    this.device = device;
+    this.error = null;
+    this.aspect = null;
+    this.frameUdid = null;
+  }
+
   // One capture at a time, the next 1 s after the last ends; nothing at all while another panel is shown.
+  // ponytail: no stop flag; Herdr ends this loop at its next cx use when the block goes away or the mod reloads.
   async captureLoop(cx) {
-    while (!this.closed) {
+    for (;;) {
       await cx.sleep(FRAME_MS);
-      if (this.closed) return;
       try { if (shown() && !this.busy) await this.capture(cx); } catch {}
     }
   }
@@ -159,11 +159,8 @@ export default class Simulator extends View {
           .on_click((_e, cx) => {
             this.stored = d.udid;
             localStorage.setItem(STORED, d.udid);
-            this.device = d;
+            this.select(d);
             this.picking = false;
-            this.error = null;
-            this.aspect = null;
-            this.frameUdid = null;
             cx.notify();
           })
           .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(d.label))))));
