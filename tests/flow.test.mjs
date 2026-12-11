@@ -127,3 +127,15 @@ test("avatar.js copies are identical in agent-metrics, agents-metrics and agent-
 test("scope.js copies are identical in agent-metrics and agent-flow", () => {
   assert.equal(readFileSync(join(MODS, "agent-flow", "scope.js"), "utf8"), readFileSync(join(MODS, "agent-metrics", "scope.js"), "utf8"));
 });
+
+test("mayaloka.js copies are identical in agent-metrics, agents-metrics and agent-flow", () => {
+  const a = readFileSync(join(MODS, "agent-metrics", "mayaloka.js"), "utf8");
+  assert.equal(readFileSync(join(MODS, "agents-metrics", "mayaloka.js"), "utf8"), a);
+  assert.equal(readFileSync(join(MODS, "agent-flow", "mayaloka.js"), "utf8"), a);
+});
+
+test("avatar-pack.js copies are identical in agent-metrics, agents-metrics and agent-flow", () => {
+  const a = readFileSync(join(MODS, "agent-metrics", "avatar-pack.js"), "utf8");
+  assert.equal(readFileSync(join(MODS, "agents-metrics", "avatar-pack.js"), "utf8"), a);
+  assert.equal(readFileSync(join(MODS, "agent-flow", "avatar-pack.js"), "utf8"), a);
+});
