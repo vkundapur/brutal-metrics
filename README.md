@@ -28,7 +28,8 @@ use (Codex), and how full its context window is. No financial cost is shown.
   blinking `NEEDS YOU`. A parent waiting on its sub-agents shows `WAITING`.
 - **Pixel-art avatars**: each agent gets a random sprite, the same in the
   sidebar and in the panel. Active agents' avatars animate, and working agents
-  get a moving rainbow border.
+  get a moving rainbow border. A second pack, [Mayaloka](#avatar-packs-classic-or-mayaloka),
+  can replace every sprite with a creature from the user's own art.
 - **Flow tab**: a vertical flowchart of the messages the agents send each
   other with `hc send`. The orchestrator sits on top, linked to every agent;
   a pulse runs from sender to receiver on each message, and the route stays
@@ -46,6 +47,24 @@ use (Codex), and how full its context window is. No financial cost is shown.
   Android emulators are not supported yet (the copied Android code is untested).
 - **Files**, **Metrics**, **Flow** and **Simulator** buttons in the tab bar open the side panel. Each
   space remembers which one was open.
+
+## Avatar packs: Classic or Mayaloka
+
+Avatars come in two packs. **Classic** (the random 8×8 sprites) is the default. **Mayaloka** draws one of the twelve creatures of the user's own Mayaloka concept instead: the same seed that picks a Classic sprite picks a creature, so an agent keeps the same one in the Metrics tab, the Flow tab and the Agents sidebar, across restarts. Two agents can share a creature.
+
+The pack is one value in the layout file, on the `agents` block:
+
+```json
+{
+  "id": "agents",
+  "type": "block",
+  "content": { "mod": "agents-metrics", "props": { "avatars": "mayaloka" } },
+  "size": { "weight": 1 },
+  "min": 90
+}
+```
+
+Only that exact string opts in; remove the line (or write anything else) for Classic. Nothing is stored elsewhere, so switching needs no restart of a mod and leaves nothing stale behind. Blocked agents hold the creature's marker frame instead of flashing. See [RECIPE.md](RECIPE.md) for how it draws.
 
 ## Install
 
@@ -210,6 +229,8 @@ rebuild the layout from scratch.
 `node --test tests/model.test.mjs tests/flow.test.mjs` covers `mods/agent-metrics/model.js` (formatting,
 window, cost, turns left, pairing terminals with sessions, the detail dialog's rows), `scope.js`, and the
 Flow tab's `feed.js` and `flow.js` (feed state, replies, orchestrator, geometry); it also checks that the
-copies of `avatar.js` and `scope.js` stay identical. `node scripts/test-cost.mjs` checks the cost
+copies of `avatar.js`, `scope.js`, `avatar-pack.js` and `mayaloka.js` stay identical. `node --test tests/avatar.test.mjs`
+covers the Mayaloka pack data and rules, and renders `avatar.js` (the app's UI modules stubbed in `tests/stubs/`)
+for both packs. `node scripts/test-cost.mjs` checks the cost
 math against Claude Code's `/usage` and the collector's cache-write split. Check a mod with
 `herdr-app check <mod folder>`; `node --check` misses QuickJS-only errors.

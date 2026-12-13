@@ -106,6 +106,7 @@ Status of a card (agent or sub-agent): `blocked` if Herdr reports blocked; `wait
   - `main.js`: the Metrics tab. Imports `spaces, agents, terminals, panes, exec, hc, appHome, home, window, theme` from `herdr`; `v_flex`, `h_flex` from `gpui-base`; `loop("opacity", ...)` for blinks; `cx.timer.every(5000)` for the collector and `cx.timer.every(200)` for avatar ticks (only while something is active). Also imports `shared, setShared`: `publishFlow()` writes the Flow feed `flow.events` after each collector run.
   - `collect.py`: the collector (see above). It only orchestrates: the cache, the Flow events and the output. Each agent is a provider in `providers/` (`claude.py`, `codex.py`, `grok.py`, `antigravity.py`; `common.py` has the shared helpers, `__init__.py` the interface and the list), and one that fails to load or run is skipped with a note on stderr instead of hiding the others.
   - `avatar.js`: palette, per-agent random record, 8x8 mirrored sprite, three poses, `avatar(address, px, status, tick)`. Copies of this file are in `agents-metrics/` and `agent-flow/`; keep them identical.
+  - `mayaloka.js`: the Mayaloka Mini pack data (the user's own Mayaloka art): twelve creatures, four palette colours each, five 12×12 frames each, and per-status `animations` (`frames`, `ticksPerFrame`, `opacity` for idle, working, waiting, blocked, done). `avatar-pack.js`: its pure logic: `packFromLayout`, `creatureForRecord`, `frameAndOpacity`, `scaleAndOffsets`, `frameRuns`. Copies of both are in `agents-metrics/` and `agent-flow/`; keep all three identical (see Avatar packs).
   - `metrics.svg`: the Metrics button icon (axes with three bars).
   - `kind-claude.svg`, `kind-codex.svg`, `kind-grok.svg`, `kind-antigravity.svg` (the pixel-art gradient mark, drawn cell by cell as `<rect>`s from the official PNG, so it needs no mask or filter and is drawn with `image()`): the logos shown in place of a text tag (Claude and Grok are copies of the icons Herdr ships in `~/.config/herdr-app/icons/`; Codex uses the OpenAI mark from Simple Icons, CC0). Claude and Antigravity have their own colors and are drawn with `image()`; Codex (OpenAI) and Grok are one color (`currentColor`) and are drawn with `svg()` tinted `#e8eef2` and `#adc1cc`. `KINDS` and `kindInfo` in `model.js` map a kind to its name, file and tint.
 - `mods/agent-flow/` (`mod.json` `{ "place": "none" }`): the Flow tab.
@@ -127,10 +128,34 @@ Status of a card (agent or sub-agent): `blocked` if Herdr reports blocked; `wait
 - Files read: `~/.claude/...` and `.claude.json` as above, and the folder the Files panel shows. Files written: `~/.cache/herdr-metrics.json` only.
 - Its look is Herdr's, no theme or fonts of its own, except JetBrains Mono in the Metrics tab.
 
+## Avatar packs
+
+Two packs, one code path. **Classic** is the default; **Mayaloka** is opt-in per layout.
+
+- **The setting**: `layouts/<name>.json`, the block with id `agents`, `content.props.avatars`. Only the exact string `"mayaloka"` opts in:
+  ```json
+  { "id": "agents", "type": "block", "content": { "mod": "agents-metrics", "props": { "avatars": "mayaloka" } } }
+  ```
+- **The lookup**: `avatar()` calls `packFromLayout(layout())` on every call: it finds the node with id `agents` anywhere in the tree and reads `content.props.avatars`. Missing block, missing prop or any other value means Classic. Measured in a running Herdr: `layout()` returns the layout as written, `content.props` included (the `sidebar-footer` block's `{ "footer": true }` is in the live tree). No shared key, so no writer race and no stale value when the layout switches back.
+- **Creature from seed**: the record in shared `agent.avatars` (`{ c, s }`) already holds a random seed, so `creatures[s % 12]` picks the creature with no new field and no migration. The same seed therefore picks the same creature in all three mods and after a restart; two agents can share one.
+- **Footprint and scale**: the box stays Classic's, `8*px` × `9*px`, so nothing shifts when the pack switches. The 12×12 sprite sits inside at `s = floor(8*px / 12)` with whole-pixel offsets `x = floor((8*px - 12*s) / 2)`, `y = floor((9*px - 12*s) / 2)`:
+
+  | px | box | s | (x, y) |
+  |---|---|---|---|
+  | 2 | 16×18 | 1 | (2, 3) |
+  | 3 | 24×27 | 2 | (0, 1) |
+  | 4 | 32×36 | 2 | (4, 6) |
+  | 5 | 40×45 | 3 | (2, 4) |
+
+- **Frames**: `animations[status]` if the creature has that key, else `animations.idle`; frame `frames[Math.floor(tick / ticksPerFrame) % frames.length]`, opacity from the animation. The tick is passed by the caller and only Metrics and the sidebar advance it, so working and waiting move there while Flow (mode A, tick 0) stays still; idle is static at 0.6 and done at 1.0.
+- **Steady blocked**: a blocked agent always draws `animations.blocked.frames.at(-1)` (its marker frame, frame 4 in every creature), at any tick, in Flow too. The pack's own 200 ms marker toggle is not used.
+- **Drawing**: `frameRuns` merges adjacent same-coloured cells of a row into one run `{ x, w, color }` and leaves `.` out, so a row is a few divs instead of twelve; gaps keep their place because each run is placed by `x`. Frames are cached by `creature id:frame index`.
+- **The copies**: `mayaloka.js`, `avatar-pack.js` and `avatar.js` must be byte-identical in `agent-metrics/`, `agents-metrics/` and `agent-flow/`; `tests/flow.test.mjs` fails if not. The art is the user's Mayaloka concept, taken as drawn: do not redraw or recolour a creature.
+
 ## Watch out
 
 - The Metrics tab shows each session's login email. Keep that in mind before sharing a screenshot.
-- Keep `avatar.js` identical in `agent-metrics/`, `agents-metrics/` and `agent-flow/`, or the lists draw different avatars.
+- Keep `avatar.js` (and `mayaloka.js`, `avatar-pack.js`) identical in `agent-metrics/`, `agents-metrics/` and `agent-flow/`, or the lists draw different avatars.
 - The Flow tab shows the first 60 characters of agents' messages. Same care with screenshots as for the email.
 - Flow pulses follow the collector, not the send: a message shows when the receiver has registered it, plus the refresh interval (about 20s measured when the receiver is busy).
 - `on_size_change` reports window px; a mod that positions by px must divide by `settings().zoom`, or it overflows the panel at zoom above 1.
