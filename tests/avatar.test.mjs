@@ -73,34 +73,12 @@ test("creatureForRecord: missing or undefined record falls back to first creatur
   assert.equal(c2.id, creatures[0].id);
 });
 
-// ---- scaleAndOffsets: footprint unchanged so layout does not shift (criterion 4) ----
-test("scaleAndOffsets: px 2 → s 1, (2, 3)", () => {
-  const { s, x, y } = P.scaleAndOffsets(2);
-  assert.equal(s, 1);
-  assert.equal(x, 2);
-  assert.equal(y, 3);
-});
-
-test("scaleAndOffsets: px 3 → s 2, (0, 1)", () => {
-  const { s, x, y } = P.scaleAndOffsets(3);
-  assert.equal(s, 2);
-  assert.equal(x, 0);
-  assert.equal(y, 1);
-});
-
-test("scaleAndOffsets: px 4 → s 2, (4, 6)", () => {
-  const { s, x, y } = P.scaleAndOffsets(4);
-  assert.equal(s, 2);
-  assert.equal(x, 4);
-  assert.equal(y, 6);
-});
-
-test("scaleAndOffsets: px 5 → s 3, (2, 4)", () => {
-  const { s, x, y } = P.scaleAndOffsets(5);
-  assert.equal(s, 3);
-  assert.equal(x, 2);
-  assert.equal(y, 4);
-});
+// ---- scaleAndOffsets: whole-pixel steps stay sharp, and a creature is never smaller than Classic ----
+for (const [px, s, boxW, boxH, x, y] of [[2, 2, 24, 24, 0, 0], [3, 2, 24, 27, 0, 1], [4, 3, 36, 36, 0, 0], [5, 4, 48, 48, 0, 0]]) {
+  test(`scaleAndOffsets: px ${px} → s ${s} in ${boxW}x${boxH}`, () => {
+    assert.deepEqual(P.scaleAndOffsets(px), { s, x, y, boxW, boxH });
+  });
+}
 
 // ---- frameAndOpacity: blocked never flashes, even in Flow; working/waiting at tick 0 and later; unknown status ----
 test("frameAndOpacity: blocked always uses marker frame (last frame) at any tick", () => {
@@ -315,14 +293,14 @@ for (const [name, tree] of [
   });
 }
 
-// Footprint: a Mayaloka avatar takes exactly the same box as Classic, so nothing shifts (criterion 4).
+// The wrapper must be the helper's box: a smaller one would clip the bigger creature.
 for (const px of [2, 3, 4, 5]) {
-  test(`render: mayaloka keeps the 8*px by 9*px footprint at px ${px}`, () => {
+  test(`render: mayaloka fills its box at px ${px}`, () => {
     herdrStub.state.layout = agentsBlock({ avatars: "mayaloka" });
     const el = avatar(ADDRESS, px, "idle", 0);
-    assert.equal(el.style.w, px * 8);
-    assert.equal(el.style.h, px * 9);
-    const { s, x, y } = P.scaleAndOffsets(px);
+    const { s, x, y, boxW, boxH } = P.scaleAndOffsets(px);
+    assert.equal(el.style.w, boxW);
+    assert.equal(el.style.h, boxH);
     assert.equal(el.style.px, x);
     assert.equal(el.style.py, y);
     assert.equal(el.kids.length, 12);

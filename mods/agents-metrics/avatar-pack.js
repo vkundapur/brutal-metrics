@@ -26,12 +26,12 @@ export function creatureForRecord(record) {
   return creatures[s % CREATURE_COUNT];
 }
 
-// Scale and integer offsets for a given px (footprint is 8*px wide, 9*px tall).
-// The 12x12 sprite sits inside at scale s = floor(8*px / 12) with whole-pixel offsets.
+// Scale, box and integer offsets for a given px. The 12x12 sprite is scaled up to the next whole pixel
+// step (sharp, never smaller than Classic's 8*px), and the box grows with it where it has to.
 export function scaleAndOffsets(px) {
-  const boxW = 8 * px;
-  const boxH = 9 * px;
-  const s = Math.floor(boxW / 12);
+  const s = Math.ceil((8 * px) / 12);
+  const boxW = Math.max(8 * px, 12 * s);
+  const boxH = Math.max(9 * px, 12 * s);
   const x = Math.floor((boxW - 12 * s) / 2);
   const y = Math.floor((boxH - 12 * s) / 2);
   return { s, x, y, boxW, boxH };
