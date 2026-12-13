@@ -64,7 +64,7 @@ The pack is one value in the layout file, on the `agents` block:
 }
 ```
 
-Only that exact string opts in; remove the line (or write anything else) for Classic. Nothing is stored elsewhere, so switching needs no restart of a mod and leaves nothing stale behind. Blocked agents hold the creature's marker frame instead of flashing. See [RECIPE.md](RECIPE.md) for how it draws.
+Only that exact string opts in; remove the `"props"` entry, keeping `"mod"` (or write any other value), for Classic. Nothing is stored elsewhere, so switching needs no restart of a mod and leaves nothing stale behind. Blocked agents hold the creature's marker frame instead of flashing. See [RECIPE.md](RECIPE.md) for how it draws.
 
 ## Install
 

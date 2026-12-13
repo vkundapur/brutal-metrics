@@ -182,6 +182,14 @@ test("frameAndOpacity: unknown status falls back to idle", () => {
   assert.equal(r.opacity, 0.6);
 });
 
+// A sidebar sub-agent row passes its program's raw status word, so a word every object inherits must not throw.
+test("frameAndOpacity: a status named like an Object property falls back to idle", () => {
+  const creature = creatures[0];
+  for (const status of ["constructor", "__proto__", "toString"]) {
+    assert.deepEqual(P.frameAndOpacity(creature, status, 5), P.frameAndOpacity(creature, "idle", 5), status);
+  }
+});
+
 // ---- frameRuns: transparent cells (.) draw nothing and keep their space; other symbols draw palette color ----
 test("frameRuns: transparent cells omitted, gaps keep position through x", () => {
   const creature = creatures[0];

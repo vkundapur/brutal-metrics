@@ -41,7 +41,7 @@ export function scaleAndOffsets(px) {
 // blocked is special: always uses its marker frame (last frame) at any tick.
 export function animationFor(creature, status) {
   if (status === "blocked") return creature.animations.blocked;
-  return creature.animations[status] ?? creature.animations.idle;
+  return Object.hasOwn(creature.animations, status) ? creature.animations[status] : creature.animations.idle;
 }
 
 // Frame index and opacity for (creature, status, tick).
