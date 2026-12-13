@@ -330,28 +330,50 @@ test("render: mayaloka blocked never flashes, even when Flow passes later ticks"
   assert.deepEqual(drawnRuns(avatar(ADDRESS, 3, "blocked", 0)), P.frameRuns(creature, 4).map((row) => row.map((r) => `${r.x * s}+${r.w * s}`)));
 });
 
-// Transparent cells draw nothing and keep their space: a row's children are laid out by cumulative width,
-// so every run starts at run.x * s (criterion 6).
-test("render: mayaloka rows are drawn at the right x, with leading and internal gaps", () => {
+// What the pack data says a frame looks like, cell by cell: the palette colour, or null for transparent.
+// Read straight from the raw symbols, so the renderer is not checked against its own run builder.
+const rawPixels = (creature, frameIndex) =>
+  creature.frames[frameIndex].map((row) => [...row].map((ch) => (ch === "." ? null : creature.palette[ch])));
+// What a rendered avatar actually paints, expanded back to the 12x12 grid (criterion 6).
+const drawnPixels = (el, s) => el.kids.map((row) => {
+  const cells = row.kids.flatMap((cell) => Array(cell.style.w / s).fill(cell.style.bg ?? null));
+  return [...cells, ...Array(12 - cells.length).fill(null)];
+});
+
+test("render: mayaloka paints every frame cell in its palette colour and leaves gaps in place", () => {
   herdrStub.state.layout = agentsBlock({ avatars: "mayaloka" });
-  const px = 3, { s } = P.scaleAndOffsets(px);
-  const creature = P.creatureForRecord({ s: 42 });
-  const el = avatar(ADDRESS, px, "working", 1);
-  const expected = P.frameRuns(creature, P.frameAndOpacity(creature, "working", 1).frameIndex);
-  el.kids.forEach((row, i) => {
-    let at = 0;
-    let k = 0;
-    for (const run of expected[i]) {
-      if (run.x > at) { assert.equal(widths(row)[k], (run.x - at) * s, `gap before run at x=${run.x}`); k++; }
-      assert.equal(widths(row)[k], run.w * s, `run at x=${run.x}`);
-      const cell = row.kids[k];
-      assert.equal(cell.style.bg, run.color);
-      assert.equal(cell.style.h, s);
-      k++;
-      at = run.x + run.w;
+  const { s } = P.scaleAndOffsets(3);
+  for (let seed = 0; seed < creatures.length; seed++) {
+    herdrStub.state.shared["agent.avatars"].seed = { c: 3, s: seed };
+    assert.deepEqual(drawnPixels(avatar("seed", 3, "done", 0), s), rawPixels(creatures[seed], creatures[seed].animations.done.frames[0]), creatures[seed].id);
+  }
+});
+
+// The mods tick the renderer, so the animation has to show in what is drawn, not only in frameAndOpacity.
+for (const status of ["working", "waiting"]) {
+  test(`render: mayaloka ${status} moves to its next frame on the tick`, () => {
+    herdrStub.state.layout = agentsBlock({ avatars: "mayaloka" });
+    const { s } = P.scaleAndOffsets(3);
+    const creature = P.creatureForRecord({ s: 42 });
+    const { frames, ticksPerFrame, opacity } = creature.animations[status];
+    assert.notDeepEqual(rawPixels(creature, frames[0]), rawPixels(creature, frames[1]));
+    for (const [tick, frame] of [[0, frames[0]], [ticksPerFrame, frames[1]]]) {
+      const el = avatar(ADDRESS, 3, status, tick);
+      assert.equal(el.alpha, opacity);
+      assert.deepEqual(drawnPixels(el, s), rawPixels(creature, frame), `tick ${tick}`);
     }
-    assert.equal(row.kids.length, k, "no extra cells");
   });
+}
+
+// The setting is read on every call: removing it from the layout must bring Classic back without a reload.
+test("render: switching Classic → Mayaloka → Classic on one loaded module", () => {
+  const classic = () => grid(avatar(ADDRESS, 3, "idle", 0));
+  herdrStub.state.layout = agentsBlock(undefined);
+  assert.deepEqual(classic(), GOLDEN.idle[0]);
+  herdrStub.state.layout = agentsBlock({ avatars: "mayaloka" });
+  assert.equal(avatar(ADDRESS, 3, "idle", 0).kids.length, 12);
+  herdrStub.state.layout = agentsBlock(undefined);
+  assert.deepEqual(classic(), GOLDEN.idle[0]);
 });
 
 // Coloured runs of a rendered avatar as absolute x and width in px, per row.
