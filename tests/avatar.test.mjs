@@ -262,6 +262,14 @@ test("data: each creature has 12x12 frames, valid symbols, valid animation refs,
   }
 });
 
+// Bindu's ring changing width while the drop bounced read as the whole avatar resizing.
+test("data: bindu keeps its idle ring in every working and waiting frame", () => {
+  const { frames, animations } = creatures.find((c) => c.id === "bindu");
+  for (const i of [...animations.working.frames, ...animations.waiting.frames]) {
+    assert.deepEqual(frames[i].slice(9), frames[0].slice(9), `frame ${i}`);
+  }
+});
+
 // ---- render: avatar.js draws the pack only when the layout says "mayaloka" ----
 // The mod's UI imports (gpui-kit, gpui-base, herdr) are mapped to recording stubs (tests/stubs),
 // so avatar() can be rendered in Node and its element tree compared.
