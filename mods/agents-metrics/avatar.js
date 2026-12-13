@@ -1,10 +1,12 @@
-// Pixel-art avatars for agents. Colors: the 10-swatch palette of the reference still
+// Pixel-art avatars for agents. Two packs: Classic (below) and Mayaloka (the opt-in text-grid pack).
+// Classic: the 10-swatch palette of the reference still
 // (dark coal -> olive -> sage -> sky -> sand -> rust -> brown). Each agent gets a random body color
 // and a random symmetric 8x8 sprite the first time it is seen; both are kept in shared state
-// ("agent.avatars") so every mod shows the same avatar. Copy of this file lives in agents-metrics/.
+// ("agent.avatars") so every mod shows the same avatar. Copy of this file lives in agents-metrics/ and agent-flow/.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { shared, setShared } from "herdr";
+import { shared, setShared, layout } from "herdr";
+import { packFromLayout, creatureForRecord, frameAndOpacity, frameRuns, scaleAndOffsets } from "./avatar-pack.js";
 
 export const PALETTE = ["#0a1312", "#1d1e19", "#3d3f34", "#7a8076", "#95a7a7", "#adc1cc", "#b09270", "#95553a", "#522d1b", "#26150d"];
 // Body colors (the swatches that read on a dark UI) and the darker swatch used for shading each.
@@ -99,8 +101,32 @@ const frameOf = (status, tick) =>
 export const animated = (status) => status === "blocked" || status === "working" || status === "waiting";
 
 const cache = new Map();
+const packCache = new Map();
+
+// A Mayaloka creature in the same px*8 by px*9 box as Classic: the 12x12 grid at whole-pixel offsets,
+// one div per run of same-coloured cells, so transparent cells leave gaps without drawing anything.
+function mayalokaAvatar(address, px, status, tick) {
+  const creature = creatureForRecord(avatarOf(address));
+  const { frameIndex, opacity } = frameAndOpacity(creature, status, tick);
+  const key = `${creature.id}:${frameIndex}`;
+  if (!packCache.has(key)) packCache.set(key, frameRuns(creature, frameIndex));
+  const { s, x, y } = scaleAndOffsets(px);
+  return v_flex().flex_none().w(px * 8).h(px * 9).px(x).py(y).opacity(opacity).children(packCache.get(key).map((row) => {
+    const cells = [];
+    let at = 0;
+    for (const run of row) {
+      if (run.x > at) cells.push(div().flex_none().w((run.x - at) * s).h(s)); // gap: space without a colour
+      cells.push(div().flex_none().w(run.w * s).h(s).bg(run.color));
+      at = run.x + run.w;
+    }
+    return h_flex().flex_none().h(s).children(cells);
+  }));
+}
+
 // A px*8 by px*9 avatar. Active agents cycle the three poses; idle ones stand still, dimmed.
+// The pack is read from the layout on every call, so switching it needs no reload and leaves no stale state.
 export function avatar(address, px = 3, status = "idle", tick = 0) {
+  if (packFromLayout(layout()) === "mayaloka") return mayalokaAvatar(address, px, status, tick);
   const { c, s } = avatarOf(address);
   const f = frameOf(status, tick), key = `${c}:${s}:${f}`;
   if (!cache.has(key)) cache.set(key, pose(sprite(s), f));
