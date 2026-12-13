@@ -103,15 +103,15 @@ export const animated = (status) => status === "blocked" || status === "working"
 const cache = new Map();
 const packCache = new Map();
 
-// A Mayaloka creature in the same px*8 by px*9 box as Classic: the 12x12 grid at whole-pixel offsets,
+// A Mayaloka creature, at least Classic's px*8 by px*9 box: the 12x12 grid at whole-pixel offsets,
 // one div per run of same-coloured cells, so transparent cells leave gaps without drawing anything.
 function mayalokaAvatar(address, px, status, tick) {
   const creature = creatureForRecord(avatarOf(address));
   const { frameIndex, opacity } = frameAndOpacity(creature, status, tick);
   const key = `${creature.id}:${frameIndex}`;
   if (!packCache.has(key)) packCache.set(key, frameRuns(creature, frameIndex));
-  const { s, x, y } = scaleAndOffsets(px);
-  return v_flex().flex_none().w(px * 8).h(px * 9).px(x).py(y).opacity(opacity).children(packCache.get(key).map((row) => {
+  const { s, x, y, boxW, boxH } = scaleAndOffsets(px);
+  return v_flex().flex_none().w(boxW).h(boxH).px(x).py(y).opacity(opacity).children(packCache.get(key).map((row) => {
     const cells = [];
     let at = 0;
     for (const run of row) {

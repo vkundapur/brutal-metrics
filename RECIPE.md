@@ -138,14 +138,14 @@ Two packs, one code path. **Classic** is the default; **Mayaloka** is opt-in per
   ```
 - **The lookup**: `avatar()` calls `packFromLayout(layout())` on every call: it finds the node with id `agents` anywhere in the tree and reads `content.props.avatars`. Missing block, missing prop or any other value means Classic. Measured in a running Herdr: `layout()` returns the layout as written, `content.props` included (the `sidebar-footer` block's `{ "footer": true }` is in the live tree). No shared key, so no writer race and no stale value when the layout switches back.
 - **Creature from seed**: the record in shared `agent.avatars` (`{ c, s }`) already holds a random seed, so `creatures[s % 12]` picks the creature with no new field and no migration. The same seed therefore picks the same creature in all three mods and after a restart; two agents can share one.
-- **Footprint and scale**: the box stays Classic's, `8*px` × `9*px`, so nothing shifts when the pack switches. The 12×12 sprite sits inside at `s = floor(8*px / 12)` with whole-pixel offsets `x = floor((8*px - 12*s) / 2)`, `y = floor((9*px - 12*s) / 2)`:
+- **Footprint and scale**: the 12×12 sprite is scaled to the next whole pixel step, `s = ceil(8*px / 12)`, so it stays sharp and is larger than a Classic avatar at px 2, 4 and 5. The box is `max(8*px, 12*s)` × `max(9*px, 12*s)`, so switching packs can grow a row a little. Offsets are `floor((box - 12*s) / 2)`:
 
   | px | box | s | (x, y) |
   |---|---|---|---|
-  | 2 | 16×18 | 1 | (2, 3) |
+  | 2 | 24×24 | 2 | (0, 0) |
   | 3 | 24×27 | 2 | (0, 1) |
-  | 4 | 32×36 | 2 | (4, 6) |
-  | 5 | 40×45 | 3 | (2, 4) |
+  | 4 | 36×36 | 3 | (0, 0) |
+  | 5 | 48×48 | 4 | (0, 0) |
 
 - **Frames**: `animations[status]` if the creature has that key, else `animations.idle`; frame `frames[Math.floor(tick / ticksPerFrame) % frames.length]`, opacity from the animation. The tick is passed by the caller and only Metrics and the sidebar advance it, so working and waiting move there while Flow (mode A, tick 0) stays still; idle is static at 0.6 and done at 1.0.
 - **Steady blocked**: a blocked agent always draws `animations.blocked.frames.at(-1)` (its marker frame, frame 4 in every creature), at any tick, in Flow too. The pack's own 200 ms marker toggle is not used.
