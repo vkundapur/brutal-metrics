@@ -86,4 +86,4 @@ export function frameRuns(creature, frameIndex) {
 }
 
 // Export the raw pack data for tests that need it.
-export { MAYALOKA, creatures, transparent, width, height, CREATURE_COUNT };
+export { MAYALOKA, creatures };
