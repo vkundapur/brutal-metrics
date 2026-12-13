@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const MODS = join(dirname(fileURLToPath(import.meta.url)), "..", "mods");
@@ -252,3 +253,116 @@ test("data: each creature has 12x12 frames, valid symbols, valid animation refs,
     }
   }
 });
+
+// ---- render: avatar.js draws the pack only when the layout says "mayaloka" ----
+// The mod's UI imports (gpui-kit, gpui-base, herdr) are mapped to recording stubs (tests/stubs),
+// so avatar() can be rendered in Node and its element tree compared.
+const { registerHooks } = await import("node:module");
+registerHooks({ resolve: (await import("./stubs/hooks.mjs")).resolve });
+const herdrStub = await import("./stubs/herdr.mjs");
+const { avatar } = await import(pathToFileURL(join(MODS, "agent-metrics/avatar.js")).href);
+const GOLDEN = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "avatar-classic-golden.json"), "utf8"));
+
+const ADDRESS = "t1";
+// A persisted record: the same seed in every mod, so every mod picks the same creature (criterion 3).
+herdrStub.state.shared["agent.avatars"] = { [ADDRESS]: { c: 3, s: 42 } };
+
+const agentsBlock = (props) => ({ id: "root", children: [{ id: "sidebar", children: [{ id: "agents", content: { mod: "agents-metrics", ...(props === undefined ? {} : { props }) } }] }] });
+
+// What a Classic avatar draws: size, opacity and each cell's colour, in row order.
+const grid = (el) => ({
+  w: el.style.w,
+  h: el.style.h,
+  opacity: el.alpha,
+  rows: el.kids.map((row) => row.kids.map((cell) => `${cell.style.bg}@${cell.style.size}`)),
+});
+// Widths of a row's children, left to right.
+const widths = (row) => row.kids.map((cell) => cell.style.w);
+
+for (const [name, tree] of [
+  ["no layout", null],
+  ["no agents block", { id: "root", children: [] }],
+  ["agents block without props", agentsBlock(undefined)],
+  ["avatars 'Mayaloka' (wrong case)", agentsBlock({ avatars: "Mayaloka" })],
+  ["avatars 'other'", agentsBlock({ avatars: "other" })],
+]) {
+  test(`render: Classic unchanged with ${name}`, () => {
+    herdrStub.state.layout = tree;
+    let checked = 0;
+    for (const [status, ticks] of Object.entries(GOLDEN)) {
+      for (const [tick, expected] of Object.entries(ticks)) {
+        assert.deepEqual(grid(avatar(ADDRESS, 3, status, Number(tick))), expected);
+        checked++;
+      }
+    }
+    assert.ok(checked > 20, `compared ${checked} renders`);
+  });
+}
+
+// Footprint: a Mayaloka avatar takes exactly the same box as Classic, so nothing shifts (criterion 4).
+for (const px of [2, 3, 4, 5]) {
+  test(`render: mayaloka keeps the 8*px by 9*px footprint at px ${px}`, () => {
+    herdrStub.state.layout = agentsBlock({ avatars: "mayaloka" });
+    const el = avatar(ADDRESS, px, "idle", 0);
+    assert.equal(el.style.w, px * 8);
+    assert.equal(el.style.h, px * 9);
+    const { s, x, y } = P.scaleAndOffsets(px);
+    assert.equal(el.style.px, x);
+    assert.equal(el.style.py, y);
+    assert.equal(el.kids.length, 12);
+    for (const row of el.kids) assert.equal(row.style.h, s);
+  });
+}
+
+test("render: mayaloka idle is dimmed to 0.6, done is not", () => {
+  herdrStub.state.layout = agentsBlock({ avatars: "mayaloka" });
+  assert.equal(avatar(ADDRESS, 3, "idle", 0).alpha, 0.6);
+  assert.equal(avatar(ADDRESS, 3, "done", 0).alpha, 1);
+});
+
+test("render: mayaloka blocked never flashes, even when Flow passes later ticks", () => {
+  herdrStub.state.layout = agentsBlock({ avatars: "mayaloka" });
+  const creature = P.creatureForRecord({ s: 42 });
+  const marker = JSON.stringify(drawnRuns(avatar(ADDRESS, 3, "blocked", 0)));
+  for (const tick of [1, 2, 5, 17]) assert.equal(JSON.stringify(drawnRuns(avatar(ADDRESS, 3, "blocked", tick))), marker);
+  // and it is the creature's marker frame (frame 4 in every creature)
+  const s = P.scaleAndOffsets(3).s;
+  assert.deepEqual(drawnRuns(avatar(ADDRESS, 3, "blocked", 0)), P.frameRuns(creature, 4).map((row) => row.map((r) => `${r.x * s}+${r.w * s}`)));
+});
+
+// Transparent cells draw nothing and keep their space: a row's children are laid out by cumulative width,
+// so every run starts at run.x * s (criterion 6).
+test("render: mayaloka rows are drawn at the right x, with leading and internal gaps", () => {
+  herdrStub.state.layout = agentsBlock({ avatars: "mayaloka" });
+  const px = 3, { s } = P.scaleAndOffsets(px);
+  const creature = P.creatureForRecord({ s: 42 });
+  const el = avatar(ADDRESS, px, "working", 1);
+  const expected = P.frameRuns(creature, P.frameAndOpacity(creature, "working", 1).frameIndex);
+  el.kids.forEach((row, i) => {
+    let at = 0;
+    let k = 0;
+    for (const run of expected[i]) {
+      if (run.x > at) { assert.equal(widths(row)[k], (run.x - at) * s, `gap before run at x=${run.x}`); k++; }
+      assert.equal(widths(row)[k], run.w * s, `run at x=${run.x}`);
+      const cell = row.kids[k];
+      assert.equal(cell.style.bg, run.color);
+      assert.equal(cell.style.h, s);
+      k++;
+      at = run.x + run.w;
+    }
+    assert.equal(row.kids.length, k, "no extra cells");
+  });
+});
+
+// Coloured runs of a rendered avatar as absolute x and width in px, per row.
+function drawnRuns(el) {
+  return el.kids.map((row) => {
+    let at = 0;
+    const runs = [];
+    for (const cell of row.kids) {
+      if (cell.style.bg && cell.style.bg !== "#00000000") runs.push(`${at}+${cell.style.w}`);
+      at += cell.style.w;
+    }
+    return runs;
+  });
+}
