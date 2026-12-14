@@ -1,16 +1,18 @@
-"""Tests of the Grok Build, Antigravity and pi providers of mods/agent-metrics/collect.py.
+"""Tests of the Claude, Grok Build, Antigravity and pi providers of mods/agent-metrics/collect.py.
 
-Builds a throwaway home with one synthetic Grok session, one synthetic Antigravity conversation and two synthetic
-pi sessions (no real conversation content), runs the collector as a subprocess through an extra root and checks
-the numbers.
+Builds a throwaway home with synthetic sessions (no real conversation content), runs the collector as a
+subprocess through an extra root and checks the numbers.
 
     python -I tests/test_providers.py
 """
 import json, os, sqlite3, subprocess, sys, tempfile, unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COLLECT = os.path.join(HERE, "..", "mods", "agent-metrics", "collect.py")
+sys.path.insert(0, os.path.join(HERE, "..", "mods", "agent-metrics"))  # providers/, for the pid_alive unit tests
+from providers import claude  # noqa: E402
 GID, AID, CWD = "01a00000-0000-7000-8000-000000000001", "2b000000-0000-4000-8000-000000000002", "F:/work/proj"
 PID, BID = "3c000000-0000-4000-8000-000000000003", "3d000000-0000-4000-8000-000000000004"
 XID = "3e000000-0000-4000-8000-000000000005"
@@ -127,14 +129,48 @@ def build_pi(other):
     return path
 
 
-def run(base, *extra):
+def collect(base, roots):
     # HOME points at an empty folder: the machine's own agents (a real ~/.grok, ~/.gemini) must not leak in
     home = os.path.join(base, "home"); os.makedirs(home, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k != "GROK_HOME"}
     env.update(HERDR_METRICS_CACHE=os.path.join(base, "cache.json"), HOME=home, USERPROFILE=home)
-    p = subprocess.run([sys.executable, "-I", COLLECT, *extra, os.path.join(base, "other", ".claude")], capture_output=True, text=True, env=env, timeout=60)
+    p = subprocess.run([sys.executable, "-I", COLLECT, *roots], capture_output=True, text=True, env=env, timeout=60)
     assert p.returncode == 0, p.stderr
     return json.loads(p.stdout), p.stderr
+
+
+def run(base, *extra):
+    return collect(base, [*extra, os.path.join(base, "other", ".claude")])
+
+
+def claude_home(base, name="home"):
+    root = os.path.join(base, name, ".claude")
+    os.makedirs(os.path.join(root, "sessions"), exist_ok=True)
+    return root
+
+
+def write_transcript(root, sid, cwd="/work/proj"):
+    # Claude Code names the folder after the cwd with separators and dots replaced by -
+    enc = "".join("-" if ch in r"/\.:" else ch for ch in cwd)
+    write_lines(os.path.join(root, "projects", enc, sid + ".jsonl"), [
+        {"type": "user", "uuid": "u1", "timestamp": iso(T0 + 1000), "message": {"role": "user", "content": "hello"}},
+        {"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-5-5", "content": [{"type": "text", "text": "ok"}],
+                                          "usage": {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100,
+                                                    "cache_creation_input_tokens": 20}}},
+    ])
+
+
+def claude_session(root, pid, sid, name=None):
+    """One session record in a Claude config folder, with its transcript."""
+    write_json(os.path.join(root, "sessions", (name or str(pid)) + ".json"),
+               {"pid": pid, "sessionId": sid, "cwd": "/work/proj", "startedAt": T0})
+    write_transcript(root, sid)
+
+
+def dead_pid():
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
 
 
 class ProviderTests(unittest.TestCase):
@@ -359,6 +395,110 @@ class ProviderTests(unittest.TestCase):
         out, err = run(self.base)
         self.assertEqual([s["agent"] for s in out["sessions"]], [])
         self.assertEqual(err, "")
+
+
+SID = "4a000000-0000-4000-8000-000000000001"
+SID2 = "4b000000-0000-4000-8000-000000000002"
+SID3 = "4c000000-0000-4000-8000-000000000003"
+SID4 = "4d000000-0000-4000-8000-000000000004"
+
+
+class PidAliveTests(unittest.TestCase):
+    def test_permission_error_means_alive(self):
+        with mock.patch.object(claude.os, "kill") as k:
+            k.return_value = None
+            self.assertTrue(claude.pid_alive(4242))
+        k.assert_called_once_with(4242, 0)
+
+    def test_process_lookup_error_means_dead(self):
+        with mock.patch.object(claude.os, "kill", side_effect=ProcessLookupError):
+            self.assertFalse(claude.pid_alive(4242))
+
+    def test_windows_keeps_the_proc_test(self):
+        with mock.patch.object(claude.os, "name", "nt"), \
+                mock.patch.object(claude.os.path, "exists", return_value=True) as ex, \
+                mock.patch.object(claude.os, "kill") as k:
+            self.assertTrue(claude.pid_alive(4242))
+            ex.assert_called_once_with("/proc/4242")
+            k.assert_not_called()
+
+    def test_malformed_pids_never_reach_kill(self):
+        with mock.patch.object(claude.os, "kill") as k:
+            for bad in ("4242", None, 0, -1, True, 4242.0, 2 ** 40):
+                self.assertFalse(claude.pid_alive(bad), bad)
+            k.assert_not_called()
+
+
+class ClaudeSessionTests(unittest.TestCase):
+    """The native root on macOS: liveness by signal 0, one listing per folder, native plugin config."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = self.tmp.name
+        self.home = claude_home(self.base)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def claude(self, out):
+        return [s for s in out["sessions"] if s["agent"] == "claude"]
+
+    def test_live_native_session_is_listed_once_when_the_folder_is_passed_twice(self):
+        claude_session(self.home, os.getpid(), SID)
+        out, err = collect(self.base, [self.home])
+        self.assertEqual([s["session"] for s in self.claude(out)], [SID])
+        self.assertEqual(self.claude(out)[0]["in"], 10)
+        self.assertEqual(err, "")
+
+    def test_dead_native_pid_is_not_listed(self):
+        claude_session(self.home, dead_pid(), SID)
+        out, err = collect(self.base, [self.home])
+        self.assertEqual(self.claude(out), [])
+        self.assertEqual(err, "")
+
+    def test_malformed_pid_is_skipped_and_the_next_record_still_counts(self):
+        claude_session(self.home, "4242", SID, name="1-bad")
+        claude_session(self.home, os.getpid(), SID2)
+        out, err = collect(self.base, [self.home])
+        self.assertEqual([s["session"] for s in self.claude(out)], [SID2])
+        self.assertEqual(err, "")
+
+    def test_native_session_counts_its_enabled_plugins_mcp_servers_and_hooks(self):
+        claude_session(self.home, os.getpid(), SID)
+        write_json(os.path.join(self.home, "settings.json"), {"enabledPlugins": {"p@market": True}})
+        plugin = os.path.join(self.home, "plugins", "p")
+        write_json(os.path.join(self.home, "plugins", "installed_plugins.json"),
+                   {"plugins": {"p@market": [{"scope": "user", "installPath": plugin}]}})
+        write_json(os.path.join(plugin, ".mcp.json"), {"mcpServers": {"srv": {"command": "x"}}})
+        write_json(os.path.join(plugin, "hooks", "hooks.json"),
+                   {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]}})
+        cfg = self.claude(collect(self.base, [self.home])[0])[0]["config"]
+        self.assertEqual(cfg["plugins"], ["p@market"])
+        self.assertIn("p:srv", cfg["mcp"])
+        self.assertEqual(len(cfg["hooks"]), 1)
+
+    def test_symlinked_claude_extra_home_still_yields_that_homes_other_sessions(self):
+        claude_session(self.home, os.getpid(), SID)
+        other = os.path.join(self.base, "other", "home2")
+        os.makedirs(other)
+        os.symlink(self.home, os.path.join(other, ".claude"))  # the same folder under another home
+        build_pi(other)
+        out, err = collect(self.base, [os.path.join(other, ".claude")])
+        self.assertEqual([s["session"] for s in self.claude(out)], [SID])
+        self.assertIn(PID, [s["session"] for s in out["sessions"]])  # the pi home beside it still counts
+        self.assertEqual(err, "")
+
+    def test_warm_cache_keeps_the_pinned_account_and_lists_the_session_once(self):
+        claude_session(self.home, os.getpid(), SID3)
+        account = lambda who: write_json(os.path.join(self.base, "home", ".claude.json"),
+                                         {"oauthAccount": {"emailAddress": who, "organizationName": "ORG"}})
+        account("dev@example.test")
+        first = self.claude(collect(self.base, [self.home])[0])
+        self.assertEqual(first[0]["account"]["email"], "dev@example.test")
+        account("other@example.test")  # a later /login must not relabel a running session
+        second = self.claude(collect(self.base, [self.home])[0])
+        self.assertEqual([s["session"] for s in second], [SID3])
+        self.assertEqual(second[0]["account"]["email"], "dev@example.test")
 
 
 if __name__ == "__main__":

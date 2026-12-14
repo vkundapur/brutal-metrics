@@ -18,8 +18,22 @@ CLAUDE = os.path.join(HOME, ".claude")
 LONG_PROMPT = {"claude-haiku-5-5": 100_000}
 
 
+_PID_MAX = 2 ** 31 - 1  # pid_t is a 32-bit int: a larger value would make os.kill raise OverflowError
+
+
 def pid_alive(pid):
-    return os.path.exists(f"/proc/{pid}")
+    """Whether a recorded pid is a live process. A record that is not a positive int is not alive."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or not 0 < pid <= _PID_MAX:
+        return False
+    if os.name == "nt":
+        return os.path.exists(f"/proc/{pid}")  # Windows has /proc/<pid> in MSYS; signal 0 there is not a probe
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True  # someone else's process: it exists
+    except OSError:
+        return False  # ProcessLookupError (gone), or another error that means it is not a process of ours
+    return True
 
 
 def transcript_path(root, cwd, sid):
@@ -290,7 +304,13 @@ class ClaudeProvider(Provider):
 
     def sessions(self, roots, cache, found):
         out = []
-        entries = [(root, native, p) for root, native in roots for p in glob.glob(os.path.join(root, "sessions", "*.json"))]
+        # A non-native root that is the native one (macOS passes the same folder as an extra root) would list
+        # every session twice: skip it here, not in the roots list, because other providers find their home
+        # from each root's parent.
+        native_paths = {os.path.realpath(root) for root, native in roots if native}
+        entries = [(root, native, p) for root, native in roots
+                   if native or os.path.realpath(root) not in native_paths
+                   for p in glob.glob(os.path.join(root, "sessions", "*.json"))]
         for root, native, p in entries:
             try:
                 with open(p) as f:
