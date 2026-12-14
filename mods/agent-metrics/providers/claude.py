@@ -195,11 +195,11 @@ def scan(path, st, sid=None, events=None):
         if user:
             if d.get("isSidechain"):
                 continue  # a sub-agent's line is not this session's turn
-            if is_prompt(d):  # a new turn starts: its usage is counted from zero
+            if b'"tool_result"' in line:  # never a prompt, even with a text block beside it
+                turn_act(st, epoch_ms(d.get("timestamp")))  # a tool result is agent activity too
+            elif is_prompt(d):  # a new turn starts: its usage is counted from zero
                 st["turn"] = {"in": 0, "out": 0, "cr": 0, "cw": 0, "by": {}}
                 turn_open(st, epoch_ms(d.get("timestamp")))
-            elif b'"tool_result"' in line:
-                turn_act(st, epoch_ms(d.get("timestamp")))  # a tool result is agent activity too
             continue
         msg = d.get("message")
         if d.get("type") != "assistant" or not isinstance(msg, dict):
