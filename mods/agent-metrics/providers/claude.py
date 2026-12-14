@@ -341,6 +341,8 @@ class ClaudeProvider(Provider):
             if not native and (not tp or time.time() - os.path.getmtime(tp) > 2 * 86400):
                 continue
             st = cache.setdefault(sid, zero())
+            for k, v in zero().items():  # without a transcript, scan() never fills an older entry
+                st.setdefault(k, v)
             mtime = None
             if tp:
                 try:

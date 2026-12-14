@@ -699,6 +699,20 @@ class TurnTimeTests(unittest.TestCase):
             claude.scan(f.name, st)
         self.assertEqual((st["ctx"], st["peak"]), (133000, 313000))
 
+    def test_claude_cached_session_without_a_transcript_is_still_listed(self):
+        import tempfile
+        from providers import claude
+        with tempfile.TemporaryDirectory() as home:
+            root = os.path.join(home, ".claude")
+            os.makedirs(os.path.join(root, "sessions"))
+            with open(os.path.join(root, "sessions", "s.json"), "w") as f:
+                json.dump({"pid": os.getpid(), "sessionId": "gone", "cwd": home}, f)
+            old = claude.zero()  # cached before the time fields existed; its transcript is gone
+            for k in ("turn_start", "turn_ms", "run_ms", "turn_rec", "peak"):
+                del old[k]
+            out = claude.ClaudeProvider().sessions([(root, True)], {"gone": old}, [])
+        self.assertEqual([s["session"] for s in out], ["gone"])
+
     def test_stale_cache_entry_is_backfilled(self):
         rows = [c_prompt(T0, "u1"), c_reply(T0 + 10_000, "m1"), c_prompt(T0 + 60_000, "u2"), c_reply(T0 + 65_000, "m2")]
         path = self.claude_rows(rows)
