@@ -208,12 +208,17 @@ export default class AgentMetrics extends View {
     };
     return div().flex_none().p(8).child(v_flex().w_full().border(3).border_color(edge).bg(bg)
       // 1. Scope on the left, what the agents are doing on the right.
-      .child(h_flex().px(10).pt(6).items_center().gap(6)
-        .children(SCOPES.map(scopeBtn))
-        .child(div().flex_1().min_w(0))
-        .child(div().min_w(0).truncate().text_size(11).font_family(MONO).font_black().text_color(fg)
-          .when(loading, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 })).child(headline))
-        .when(hot, (el) => el.child(div().px(6).bg(fg).text_size(11).font_family(MONO).font_black().text_color(bg).loop("opacity", { from: 0.25, to: 1, period: 650 }).child(`${needs} NEEDS YOU`))))
+      .children((() => {
+        const scopes = SCOPES.map(scopeBtn);
+        const status = [
+          div().flex_1().min_w(0),
+          div().min_w(0).truncate().text_size(11).font_family(MONO).font_black().text_color(fg)
+            .when(loading, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 })).child(headline),
+          ...(hot ? [div().flex_none().px(6).bg(fg).text_size(11).font_family(MONO).font_black().text_color(bg).loop("opacity", { from: 0.25, to: 1, period: 650 }).child(`${needs} NEEDS YOU`)] : []),
+        ];
+        const line = (kids) => h_flex().px(10).pt(6).items_center().gap(6).children(kids);
+        return this.width / (settings()?.zoom || 1) < 360 ? [line(scopes), line(status)] : [line([...scopes, ...status])];
+      })())
       // 2. The view on the left, the token total in the middle, the session's cost under it.
       .child(h_flex().px(10).pt(6).pb(4).gap(10).items_center()
         .child(v_flex().flex_none().w(86).gap(4)
@@ -487,22 +492,26 @@ export default class AgentMetrics extends View {
               const ctxTxt = win === null ? fmt(ctx) : `${fmt(ctx)}/${fmt(win)}`, rightTxt = isCodex(s) ? (planPct === null ? "—" : `${planPct}%`) : fmt(r.u.in + r.u.out + r.u.cache_write);
               const extras = [
                 { txt: `⚡${cache}%`, el: div().flex_none().child(`⚡${cache}%`) },
+                !at && left !== null && { txt: `~${left > 99 ? "99+" : left}T`, el: div().flex_none().text_color(left <= 10 ? "#b09270" : t.muted).font_bold().child(`~${left > 99 ? "99+" : left}T`) },
               ].filter(Boolean);
               const room = this.width / (settings()?.zoom || 1) - 16 - r.a.depth * 12 - 4 - (r.a.depth > 0 ? 46 : 60) - 16;
               const wOf = (txt, size) => String(txt).length * size * 0.62;
-              let used = wOf(ctxTxt, 11) + wOf(rightTxt, 15) + 8 + (at ? 8 + wOf("COMPACT NOW", 11) : 0);
+              let used = wOf(ctxTxt, 11) + wOf(rightTxt, 15) + 16; // two gaps: before and after the spacer
+              const below = at && used + 8 + wOf("COMPACT NOW", 11) > room;
+              const now = () => div().flex_none().text_color(LINE_C).font_bold().child("COMPACT NOW");
+              if (at && !below) used += 8 + wOf("COMPACT NOW", 11);
               const keep = extras.filter((x) => { used += 8 + wOf(x.txt, 11); return used <= room; });
-              return el
+              const figures = h_flex().w_full().gap(8).items_baseline()
               .child(div().flex_none().font_bold().text_color(at ? LINE_C : ink).child(ctxTxt))
               .child(h_flex().flex_1().min_w(0).gap(8).items_baseline().overflow_hidden().children(keep.map((x) => x.el)))
               // At or past the line /compact is due: that replaces the turns left.
-              .when(at, (e) => e.child(div().flex_none().text_color(LINE_C).font_bold().child("COMPACT NOW")))
-              .when(!at && left !== null, (e) => e.child(div().flex_none().text_color(left <= 10 ? "#b09270" : t.muted).font_bold().child(`~${left > 99 ? "99+" : left}T`)))
+              .when(at && !below, (e) => e.child(now()))
               .when(!isCodex(s), (e) => e.child(div().flex_none().id(`tok-${r.a.address}`).text_size(15).font_black().text_color(t.foreground)
                 .tooltip("Tokens (input + output + cache writes) of the selected view").child(rightTxt)))
               .when(isCodex(s), (e) => e.child(div().flex_none().id(`plan-${r.a.address}`).text_size(15).font_black().text_color(planPct >= 80 ? t.blocked : t.foreground)
                 .tooltip(`${plan?.type ? plan.type.toUpperCase() + " plan" : "Plan"}: ${planPct ?? "?"}% of the ${plan?.window_min ? Math.round(plan.window_min / 1440) + "-day" : ""} limit used`)
                 .child(planPct === null ? "—" : `${planPct}%`)));
+              return el.child(v_flex().w_full().min_w(0).child(figures).when(below, (e) => e.child(now())));
             }))
           .when(Boolean(s?.tool) && active, (el) => el.child(div().truncate().text_size(10.5).font_family(MONO).text_color(hot ? c : t.dim).child(`▸ ${s.tool}`)))
           // Bottom row: the account (only when it is not the main one), small and dim on the left, cut
