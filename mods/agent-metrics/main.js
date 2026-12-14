@@ -171,7 +171,7 @@ export default class AgentMetrics extends View {
   }
 
   // Status panel: navy, thin rules, mono caps. Turns rust and blinks while someone is needed.
-  hero(t, { rows, loading, tips, headline, totalTok, cost, cachePct, ctxPct, cfg, needs }) {
+  hero(t, { rows, loading, blank, tips, headline, totalTok, cost, cachePct, ctxPct, cfg, needs }) {
     const MONO = "JetBrains Mono";
     const hot = needs > 0;
     // Palette: the design's navy, or rust when someone needs a human.
@@ -227,7 +227,7 @@ export default class AgentMetrics extends View {
               .child(label);
           })))
         .child((() => {
-          const txt = loading ? "…" : fmt(totalTok);
+          const txt = blank ?? fmt(totalTok);
           const size = txt.length <= 5 ? 42 : txt.length <= 7 ? 34 : txt.length <= 9 ? 28 : 22;
           const fig = v_flex().id("tokens-total").w_full().py(2).items_center().justify_center()
             .child(div().text_size(size).line_height(1).font_family(MONO).font_black().text_color(fg).child(txt))
@@ -237,14 +237,14 @@ export default class AgentMetrics extends View {
         })()))
       // 3. Cache, the fullest context, the agent count: today's formulas and hover lists.
       .child(h_flex().border_t(2).border_color(edge)
-        .child(cell(loading ? "…" : `${cachePct}%`, "CACHE", false, false, tips.cache))
-        .child(cell(loading ? "…" : `${Math.round(ctxPct * 100)}%`, "CTX MAX", false, !loading && ctxPct >= HIGH, tips.ctx))
-        .child(cell(String(rows.length), "AGENTS", true, false, tips.agents)))
+        .child(cell(blank ?? `${cachePct}%`, "CACHE", false, false, tips.cache))
+        .child(cell(blank ?? `${Math.round(ctxPct * 100)}%`, "CTX MAX", false, !loading && ctxPct >= HIGH, tips.ctx))
+        .child(cell(blank && !rows.length ? blank : String(rows.length), "AGENTS", true, false, tips.agents)))
       // 4. What the folders in scope have configured, each part keeping its hover list.
       .child(h_flex().border_t(2).border_color(edge).px(10).py(5).items_center().gap(6)
         .children([["PLUGINS", cfg.plugins, tips.plugins], ["MCP", cfg.mcp, tips.mcp], ["HOOKS", cfg.hooks, tips.hooks]].flatMap(([label, n, lines], i) => [
           ...(i ? [div().flex_none().text_size(9).font_family(MONO).font_bold().text_color(muted).child("·")] : []),
-          hov(`hov-${label}`, div().flex_none().text_size(9).font_family(MONO).font_bold().text_color(muted).child(`${loading ? "…" : n} ${label}`), label, lines),
+          hov(`hov-${label}`, div().flex_none().text_size(9).font_family(MONO).font_bold().text_color(muted).child(`${blank ?? n} ${label}`), label, lines),
         ])))
     );
   }
@@ -360,6 +360,8 @@ export default class AgentMetrics extends View {
 
     // Honest numbers: nothing is zero until the collector has answered once; a failed read keeps the last data.
     const loading = !this.data && !this.error;
+    // What stands in for a collector figure until one has arrived: pending, or a failed first read.
+    const blank = this.data ? null : loading ? "…" : "—";
     const color = { blocked: t.blocked, waiting: t.accent, working: t.working, done: t.done, idle: t.dim };
     // Brutalist rows: square blocks, 2px borders, mono caps, a solid status stamp, a chunky segmented bar.
     const MONO = "JetBrains Mono";
@@ -538,7 +540,7 @@ export default class AgentMetrics extends View {
 
     return v_flex().id("metrics-root").size_full().bg(t.chrome).overflow_hidden()
       .on_size_change((size, cx) => { if (Math.abs(size.width - this.width) > 1) { this.width = size.width; cx.notify(); } })
-      .child(this.hero(t, { rows, loading, tips, headline, totalTok, cost, cachePct, ctxPct, cfg, needs }))
+      .child(this.hero(t, { rows, loading, blank, tips, headline, totalTok, cost, cachePct, ctxPct, cfg, needs }))
       .child(v_flex().id("metrics-list").flex_1().min_h(0).px(8).pb(8).gap(8).overflow_y_scrollbar()
         // A failed read: say so beside the data that is still shown, and retry on the next refresh (or now).
         .when(Boolean(this.error), (el) => el.child(h_flex().flex_none().id("metrics-error").items_center().gap(8).px(8).py(5)
