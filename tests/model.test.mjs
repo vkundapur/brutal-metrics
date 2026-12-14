@@ -48,6 +48,8 @@ test("turnsLeft: null when not growing, else turns until the 80% line", () => {
   assert.equal(M.turnsLeft({ hist: [1000] , ctx: 1000 }), null);
   // grows 10k a turn, 100k used of 200k: the 80% line (160k) is 6 turns away
   assert.equal(M.turnsLeft({ hist: [80_000, 90_000, 100_000], ctx: 100_000 }), 6);
+  // no window, no line to count to, however it grows
+  assert.equal(M.turnsLeft({ agent: "pi", hist: [80_000, 90_000, 100_000], ctx: 100_000 }), null);
   // at or past the line there is nothing left to gain
   assert.equal(M.turnsLeft({ hist: [140_000, 150_000, 170_000], ctx: 170_000 }), 0);
 });
@@ -128,7 +130,7 @@ test("cost: all priced, mixed, none; a reported zero and an estimate", () => {
   assert.equal(M.costLine([{ agent: "pi", cost_usd: 0, by_model: {} }]), "SESSION $0.00");  // a reported 0 is a price
   assert.equal(M.costLine([{ agent: "claude", by_model: { "claude-sonnet-9-9": [1_000_000, 0, 0, 0, 0] } }]), "SESSION ~$2.00");
   // the whole session, whatever the card shows: a turn's tokens never change the total
-  const withTurn = { ...claude, turn: { in: 1, out: 1, cr: 0, cw: 0, by: {} } };
+  const withTurn = { ...claude, turn: { in: 1, out: 1, cr: 0, cw: 0, by: { "claude-sonnet-5-5": [5_000_000, 0, 0, 0, 0] } } };
   assert.equal(M.costLine([withTurn]), M.costLine([claude]));
 });
 
