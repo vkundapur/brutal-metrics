@@ -179,7 +179,7 @@ export const age = (ms) => { const m = Math.floor(ms / 60000); return m < 1 ? "n
 
 // A duration as the card shows it: 45s, 1m12, 35m, 1h05. Unknown (missing, zero or negative) is null, never 0s.
 export function durText(ms) {
-  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return null;
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 1000) return null;
   const s = Math.floor(ms / 1000);
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);

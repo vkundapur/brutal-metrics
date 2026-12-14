@@ -270,6 +270,7 @@ test("costTipOf: the agent's own cost says so, the table cost keeps COST_TIP", (
 // ---- TURN and RUN times (part p3) ----
 test("durText: 45s, 1m12, 35m, 1h05; nothing when unknown, never 0s", () => {
   assert.equal(M.durText(45_000), "45s");
+  assert.equal(M.durText(999), null);
   assert.equal(M.durText(72_000), "1m12");
   assert.equal(M.durText(2_100_000), "35m");
   assert.equal(M.durText(3_900_000), "1h05");
