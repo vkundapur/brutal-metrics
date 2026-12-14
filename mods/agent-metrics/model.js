@@ -132,7 +132,7 @@ export function barSegments(s) {
   const n = Math.min(BAR_SEGS, Math.ceil((ctx / win) * BAR_SEGS));
   const base = Math.min(s?.base ?? 0, ctx);
   const nb = base > 0 ? Math.min(n, Math.max(1, Math.round((base / win) * BAR_SEGS))) : 0;
-  return Array.from({ length: BAR_SEGS }, (_, i) => (i < nb ? "base" : i < n ? (i >= HIGH_SEG ? "high" : "conv") : "free"));
+  return Array.from({ length: BAR_SEGS }, (_, i) => (i >= n ? "free" : i >= HIGH_SEG ? "high" : i < nb ? "base" : "conv"));
 }
 
 // The panel's headline: what the agents in scope are doing, in one line.

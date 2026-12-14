@@ -81,6 +81,8 @@ test("barSegments: 20 cells, ceil fill, orange only past the 16th", () => {
   const clamped = seg(1_000, { base: 5_000 });
   assert.equal(count(clamped, "base"), 1);
   assert.equal(count(clamped, "free"), 19);
+  // a system context that itself passes the line is orange past it, not gray
+  assert.equal(count(seg(180_000, { base: 180_000 }), "high"), 2);
   // unknown window: no limit to fill against, so no marker and an empty bar
   const unknown = M.barSegments({ agent: "pi", ctx: 10 });
   assert.deepEqual(unknown, Array(20).fill("free"));
