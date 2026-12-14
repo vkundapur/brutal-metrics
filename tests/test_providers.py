@@ -5,7 +5,7 @@ subprocess through an extra root and checks the numbers.
 
     python -I tests/test_providers.py
 """
-import json, os, sqlite3, subprocess, sys, tempfile, unittest
+import json, os, sqlite3, subprocess, sys, tempfile, time, unittest
 from datetime import datetime, timezone
 from unittest import mock
 
@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 COLLECT = os.path.join(HERE, "..", "mods", "agent-metrics", "collect.py")
 sys.path.insert(0, os.path.join(HERE, "..", "mods", "agent-metrics"))  # providers/, for the pid_alive unit tests
 from providers import claude  # noqa: E402
+from providers.common import VERSION  # noqa: E402
 GID, AID, CWD = "01a00000-0000-7000-8000-000000000001", "2b000000-0000-4000-8000-000000000002", "F:/work/proj"
 PID, BID = "3c000000-0000-4000-8000-000000000003", "3d000000-0000-4000-8000-000000000004"
 XID = "3e000000-0000-4000-8000-000000000005"
@@ -397,6 +398,55 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(err, "")
 
 
+TSID = "4e000000-0000-4000-8000-000000000009"
+TCX, TPI = "4f000000-0000-4000-8000-000000000010", "5a000000-0000-4000-8000-000000000011"
+
+
+# ---- TURN and RUN times: line builders, one per agent ----
+def c_prompt(ts, uuid, text="hello"):
+    return {"type": "user", "uuid": uuid, "timestamp": iso(ts), "message": {"role": "user", "content": text}}
+
+
+def c_result(ts, uuid):
+    return {"type": "user", "uuid": uuid, "timestamp": iso(ts),
+            "message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]}}
+
+
+def c_reply(ts, mid, sidechain=False):
+    return {"type": "assistant", "isSidechain": sidechain, "timestamp": iso(ts),
+            "message": {"id": mid, "model": "claude-sonnet-5-5", "content": [{"type": "text", "text": "ok"}],
+                        "usage": {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 0,
+                                  "cache_creation_input_tokens": 0}}}
+
+
+def c_duration(ts, ms):
+    return {"type": "system", "subtype": "turn_duration", "durationMs": ms, "isSidechain": False, "timestamp": iso(ts)}
+
+
+def cx_task(typ, ts, tid, **payload):
+    return {"type": "event_msg", "timestamp": iso(ts), "payload": {"type": typ, "turn_id": tid, **payload}}
+
+
+def cx_reply(ts, text="ok"):
+    return {"type": "response_item", "timestamp": iso(ts),
+            "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}}
+
+
+def pi_prompt(ts, mid="u1"):
+    return {"type": "message", "id": mid, "timestamp": iso(ts), "message": {"role": "user", "content": "go"}}
+
+
+def pi_result(ts, mid="r1"):
+    return {"type": "message", "id": mid, "timestamp": iso(ts),
+            "message": {"role": "toolResult", "content": [{"type": "text", "text": "ok"}], "durationMs": 100}}
+
+
+def pi_reply(ts, mid="a1"):
+    return {"type": "message", "id": mid, "timestamp": iso(ts),
+            "message": {"role": "assistant", "provider": "opencode-go", "model": "glm-5.2",
+                        "usage": pi_usage(100, 10, 0, 0, 0.1), "content": [{"type": "text", "text": "ok"}]}}
+
+
 SID = "4a000000-0000-4000-8000-000000000001"
 SID2 = "4b000000-0000-4000-8000-000000000002"
 SID3 = "4c000000-0000-4000-8000-000000000003"
@@ -499,6 +549,160 @@ class ClaudeSessionTests(unittest.TestCase):
         second = self.claude(collect(self.base, [self.home])[0])
         self.assertEqual([s["session"] for s in second], [SID3])
         self.assertEqual(second[0]["account"]["email"], "dev@example.test")
+
+
+class TurnTimeTests(unittest.TestCase):
+    """A session's TURN (its current or last user turn) and RUN (the turns before it): Claude, Codex and pi."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = self.tmp.name
+        self.claude = os.path.join(self.base, "other", ".claude")
+        os.makedirs(os.path.join(self.claude, "sessions"))
+        self.codex = os.path.join(self.base, "other", ".codex")
+        self.pi = os.path.join(self.base, "other", ".pi", "agent", "sessions", "F%3A%5Cwork%5Cproj")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def claude_rows(self, rows, sid=TSID):
+        write_json(os.path.join(self.claude, "sessions", "4242.json"),
+                   {"pid": 4242, "sessionId": sid, "cwd": "/work/proj", "startedAt": T0})
+        enc = "".join("-" if ch in r"/\." else ch for ch in "/work/proj")
+        path = os.path.join(self.claude, "projects", enc, sid + ".jsonl")
+        write_lines(path, rows)
+        return path
+
+    def codex_rows(self, rows, sid=TCX):
+        day = time.strftime("%Y/%m/%d", time.localtime())
+        path = os.path.join(self.codex, "sessions", day, "rollout-2026-01-01T00-00-00-" + sid + ".jsonl")
+        write_lines(path, rows)
+        return path
+
+    def pi_rows(self, rows, sid=TPI):
+        path = os.path.join(self.pi, pi_name(sid))
+        write_lines(path, rows)
+        return path
+
+    def one(self, out, sid):
+        found = [s for s in out["sessions"] if s["session"] == sid]
+        self.assertEqual(len(found), 1, sid)
+        return found[0]
+
+    def times(self, s):
+        return (s["turn_start"], s["turn_ms"], s["run_ms"])
+
+    def fresh(self):
+        """A run that reads every file from the start, to compare an incremental read with."""
+        try:
+            os.remove(os.path.join(self.base, "cache.json"))
+        except OSError:
+            pass
+        return run(self.base)[0]
+
+    def test_claude_two_turns_open_and_interrupted(self):
+        # turn 1: a prompt, a reply and a tool result (its last activity); turn 2: its prompt only
+        rows = [c_prompt(T0, "u1"), c_reply(T0 + 10_000, "m1"), c_result(T0 + 20_000, "r1"),
+                c_prompt(T0 + 100_000, "u2")]
+        self.claude_rows(rows)
+        self.assertEqual(self.times(self.one(run(self.base)[0], TSID)), (T0 + 100_000, None, 20_000))
+        rows.append(c_reply(T0 + 130_000, "m2"))  # the open turn's last activity
+        self.claude_rows(rows)
+        self.assertEqual(self.times(self.one(run(self.base)[0], TSID)), (T0 + 100_000, 30_000, 20_000))
+
+    def test_claude_interrupted_turn_counts_up_to_its_last_activity(self):
+        # no recorded duration: the first turn ends at its last reply, 7s after its prompt
+        self.claude_rows([c_prompt(T0, "u1"), c_reply(T0 + 7_000, "m1"), c_prompt(T0 + 60_000, "u2")])
+        self.assertEqual(self.times(self.one(run(self.base)[0], TSID)), (T0 + 60_000, None, 7_000))
+
+    def test_claude_recorded_duration_wins_over_the_timestamps(self):
+        rows = [c_prompt(T0, "u1"), c_reply(T0 + 10_000, "m1"), c_duration(T0 + 12_000, 9_000)]
+        self.claude_rows(rows)
+        # the open turn: the recorded 9s, not the 10s its reply's timestamp gives
+        self.assertEqual(self.times(self.one(run(self.base)[0], TSID)), (T0, 9_000, 0))
+        self.claude_rows(rows + [c_prompt(T0 + 100_000, "u2")])  # and the closed turn keeps it too
+        self.assertEqual(self.times(self.one(run(self.base)[0], TSID)), (T0 + 100_000, None, 9_000))
+
+    def test_claude_sidechain_lines_do_not_count(self):
+        self.claude_rows([c_prompt(T0, "u1"), c_reply(T0 + 5_000, "m1"), c_reply(T0 + 50_000, "s1", sidechain=True)])
+        self.assertEqual(self.times(self.one(run(self.base)[0], TSID))[1], 5_000)
+
+    def test_claude_incremental_read_matches_a_full_read(self):
+        rows = [c_prompt(T0, "u1"), c_reply(T0 + 10_000, "m1"), c_result(T0 + 20_000, "r1"),
+                c_prompt(T0 + 100_000, "u2"), c_reply(T0 + 130_000, "m2")]
+        self.claude_rows(rows[:3])
+        run(self.base)
+        self.claude_rows(rows)  # the rest of the session arrives later
+        incremental = self.one(run(self.base)[0], TSID)
+        self.assertEqual(self.times(incremental), self.times(self.one(self.fresh(), TSID)))
+        self.assertEqual(self.times(incremental), (T0 + 100_000, 30_000, 20_000))
+
+    def test_codex_two_turns_with_a_recorded_duration(self):
+        rows = [{"type": "session_meta", "timestamp": iso(T0), "payload": {"id": TCX, "cwd": "/work/proj", "timestamp": iso(T0)}},
+                cx_task("task_started", T0, "t1"),
+                cx_reply(T0 + 40_000),
+                # the recorded 33s wins over the 40s the timestamps give
+                cx_task("task_complete", T0 + 45_000, "t1", duration_ms=33_000),
+                cx_task("task_started", T0 + 200_000, "t2"),
+                cx_reply(T0 + 215_000)]
+        self.codex_rows(rows)
+        self.assertEqual(self.times(self.one(run(self.base)[0], TCX)), (T0 + 200_000, 15_000, 33_000))
+
+    def test_codex_open_turn_and_unpaired_duration(self):
+        rows = [{"type": "session_meta", "timestamp": iso(T0), "payload": {"id": TCX, "cwd": "/work/proj", "timestamp": iso(T0)}},
+                cx_task("task_started", T0, "t1"),
+                cx_reply(T0 + 10_000),
+                # a completion of another turn: its duration is not this turn's
+                cx_task("task_complete", T0 + 12_000, "other", duration_ms=9_000)]
+        self.codex_rows(rows)
+        s = self.one(run(self.base)[0], TCX)
+        self.assertEqual(self.times(s), (T0, 10_000, 0))  # an open turn: counted up to its last activity
+        self.codex_rows(rows + [cx_task("task_started", T0 + 60_000, "t2")])
+        self.assertEqual(self.times(self.one(run(self.base)[0], TCX)), (T0 + 60_000, None, 10_000))
+
+    def test_codex_incremental_read_matches_a_full_read(self):
+        rows = [{"type": "session_meta", "timestamp": iso(T0), "payload": {"id": TCX, "cwd": "/work/proj", "timestamp": iso(T0)}},
+                cx_task("task_started", T0, "t1"), cx_reply(T0 + 20_000), cx_task("task_complete", T0 + 21_000, "t1", duration_ms=18_000),
+                cx_task("task_started", T0 + 90_000, "t2"), cx_reply(T0 + 95_000)]
+        self.codex_rows(rows[:4])
+        run(self.base)
+        self.codex_rows(rows)
+        incremental = self.one(run(self.base)[0], TCX)
+        self.assertEqual(self.times(incremental), self.times(self.one(self.fresh(), TCX)))
+        self.assertEqual(self.times(incremental), (T0 + 90_000, 5_000, 18_000))
+
+    def test_pi_two_turns_a_tool_result_is_the_last_activity(self):
+        rows = [{"type": "session", "id": TPI, "timestamp": iso(T0), "cwd": "F:\\work\\proj"},
+                pi_prompt(T0, "u1"), pi_reply(T0 + 2_000, "a1"), pi_result(T0 + 5_000, "r1"),
+                pi_prompt(T0 + 60_000, "u2"), pi_reply(T0 + 63_000, "a2")]
+        self.pi_rows(rows)
+        self.assertEqual(self.times(self.one(run(self.base)[0], TPI)), (T0 + 60_000, 3_000, 5_000))
+
+    def test_pi_open_turn_and_incremental_read(self):
+        rows = [{"type": "session", "id": TPI, "timestamp": iso(T0), "cwd": "F:\\work\\proj"}, pi_prompt(T0, "u1")]
+        self.pi_rows(rows)
+        self.assertEqual(self.times(self.one(run(self.base)[0], TPI)), (T0, None, 0))
+        self.pi_rows(rows + [pi_reply(T0 + 8_000, "a1"), pi_prompt(T0 + 30_000, "u2")])
+        incremental = self.one(run(self.base)[0], TPI)
+        self.assertEqual(self.times(incremental), (T0 + 30_000, None, 8_000))
+        self.assertEqual(self.times(incremental), self.times(self.one(self.fresh(), TPI)))
+
+    def test_stale_cache_entry_is_backfilled(self):
+        rows = [c_prompt(T0, "u1"), c_reply(T0 + 10_000, "m1"), c_prompt(T0 + 60_000, "u2"), c_reply(T0 + 65_000, "m2")]
+        path = self.claude_rows(rows)
+        first = self.one(run(self.base)[0], TSID)
+        self.assertEqual((first["in"], first["turns"]), (20, 2))
+        cache_path = os.path.join(self.base, "cache.json")
+        with open(cache_path) as f:
+            cache = json.load(f)
+        # what an older collector left: the whole file consumed, no turn fields at all
+        cache[TSID] = {"v": VERSION - 1, "off": os.path.getsize(path), "in": 0, "out": 0, "turns": 0,
+                       "turn": {"in": 0, "out": 0, "cr": 0, "cw": 0, "by": {}}}
+        write_json(cache_path, cache)
+        second = self.one(run(self.base)[0], TSID)
+        self.assertEqual((second["in"], second["turns"]), (first["in"], first["turns"]))  # read from the start again
+        self.assertEqual(self.times(second), self.times(first))
+        self.assertEqual(self.times(second), (T0 + 60_000, 5_000, 10_000))
 
 
 if __name__ == "__main__":

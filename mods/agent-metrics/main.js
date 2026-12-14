@@ -5,7 +5,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, HoverCard } from "gpui-base";
 import { avatar, animated } from "./avatar.js";
 import { SCOPE_KEY, SCOPES, normDir, inScope } from "./scope.js";
-import { HIGH, HIGH_SEG, atLine, barSegments, costLine, detailOf, detailRows, headlineOf, statusLabel, winOf, kindOfApp, kindInfo, isCodex, fmt, moneyOf, sessionCost, acctName, acctKey, turnOf, wslPath, turnsLeft, normPath, matchSessions } from "./model.js";
+import { HIGH, HIGH_SEG, atLine, barSegments, costLine, detailOf, detailRows, headlineOf, statusLabel, turnRun, winOf, kindOfApp, kindInfo, isCodex, fmt, moneyOf, sessionCost, acctName, acctKey, turnOf, wslPath, turnsLeft, normPath, matchSessions } from "./model.js";
 import { spaces, agents, terminals, panes, focused, exec, hc, appHome, home, window, theme, run, shared, setShared, settings, props as blockProps, openOverlay, closeOverlay } from "herdr";
 
 // Feed for the Flow tab (agent-flow): the collector's message events, `to` resolved here by match().
@@ -453,6 +453,15 @@ export default class AgentMetrics extends View {
       const active = r.state === "working" || r.state === "blocked" || r.state === "waiting";
       // Processing: working itself, or a parent whose sub-agents are working (shown as WAITING).
       const working = r.state === "working" || r.state === "waiting" || r.a.status === "working";
+      // Width left for this card's content, after its own padding, indent and avatar column.
+      const room = this.width / (settings()?.zoom || 1) - 16 - r.a.depth * 12 - 4 - (r.a.depth > 0 ? 46 : 60) - 16;
+      const wOf = (txt, size) => String(txt).length * size * 0.62;
+      // TURN and RUN sit at the left of the /COMPACT /CLEAR row; an unknown time shows nothing and a narrow card
+      // drops them before the buttons can move or clip.
+      const times = turnRun(s, { working: r.state === "working", now: Date.now() });
+      const timesTxt = times.turn && times.run ? `TURN ${times.turn} · RUN ${times.run}` : null;
+      const buttons = wOf("/COMPACT", 10.5) + wOf("CONFIRM?", 10.5) + 2 * (6 * 2 + 2 * 2) + 6;
+      const timesFit = Boolean(timesTxt) && room - buttons >= wOf(timesTxt, 9.5) + 60;
       return h_flex().id(`m-${r.a.address}`).w_full().ml(r.a.depth * 12).relative()
         .border(2).border_color(working ? "#00000000" : hot ? c : t.border).bg(hot ? c + "26" : t.surface)
         .child(v_flex().flex_none().self_stretch().w(r.a.depth > 0 ? 46 : 60).pl(2).items_center().pb(4).bg(t.chrome).border_r(2).border_color(hot ? c : t.border)
@@ -494,8 +503,6 @@ export default class AgentMetrics extends View {
                 { txt: `⚡${cache}%`, el: div().flex_none().child(`⚡${cache}%`) },
                 !at && left !== null && { txt: `~${left > 99 ? "99+" : left}T`, el: div().flex_none().text_color(left <= 10 ? "#b09270" : t.muted).font_bold().child(`~${left > 99 ? "99+" : left}T`) },
               ].filter(Boolean);
-              const room = this.width / (settings()?.zoom || 1) - 16 - r.a.depth * 12 - 4 - (r.a.depth > 0 ? 46 : 60) - 16;
-              const wOf = (txt, size) => String(txt).length * size * 0.62;
               let used = wOf(ctxTxt, 11) + wOf(rightTxt, 15) + 16; // two gaps: before and after the spacer
               const below = at && used + 8 + wOf("COMPACT NOW", 11) > room;
               const now = () => div().flex_none().text_color(LINE_C).font_bold().child("COMPACT NOW");
@@ -514,9 +521,12 @@ export default class AgentMetrics extends View {
               return el.child(v_flex().w_full().min_w(0).child(figures).when(below, (e) => e.child(now())));
             }))
           .when(Boolean(s?.tool) && active, (el) => el.child(div().truncate().text_size(10.5).font_family(MONO).text_color(hot ? c : t.dim).child(`▸ ${s.tool}`)))
-          // Bottom row: the account (only when it is not the main one), small and dim on the left, cut
-          // with an ellipsis before it can push the buttons; the buttons stay right-aligned.
+          // Bottom row: the times on the left, then the account (only when it is not the main one), small and dim,
+          // cut with an ellipsis before it can push the buttons; the buttons stay right-aligned.
           .child(h_flex().items_center().gap(6)
+            .when(timesFit, (el) => el.child(div().id(`tr-${r.a.address}`).flex_none().text_size(9.5).font_family(MONO).font_bold()
+              .text_color(t.muted).tooltip("This turn, and the turns before it")
+              .child(`TURN ${times.turn} · RUN ${times.run}`)))
             .child(div().flex_1().min_w(0)
               .when(accounts.length > 1 && acctKey(s?.account) !== mainAcct, (el) => el.child(
                 div().id(`acct-${r.a.address}`).truncate().text_size(9.5).font_family(MONO).font_bold().text_color(ACCT)

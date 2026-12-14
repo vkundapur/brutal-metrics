@@ -177,6 +177,27 @@ export const costLine = (rows) => {
 // Time since the last activity: now, 5m, 2h, 3d.
 export const age = (ms) => { const m = Math.floor(ms / 60000); return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`; };
 
+// A duration as the card shows it: 45s, 1m12, 35m, 1h05. Unknown (missing, zero or negative) is null, never 0s.
+export function durText(ms) {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return null;
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${m}m${String(s % 60).padStart(2, "0")}` : `${m}m`;
+  return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}`;
+}
+
+// TURN and RUN of one card (text, null when unknown). A working agent's turn has lasted from turn_start to now and
+// RUN is the earlier turns plus it; otherwise the turn it recorded is shown. pi records no duration: ~ (estimated).
+export function turnRun(s, { working = false, now = Date.now() } = {}) {
+  const live = working && Number.isFinite(s?.turn_start) ? Math.max(0, now - s.turn_start) : null;
+  const turn = live ?? (Number.isFinite(s?.turn_ms) ? s.turn_ms : null);
+  const run = turn !== null && Number.isFinite(s?.run_ms) ? s.run_ms + turn : null;
+  const est = s?.agent === "pi" ? "~" : "";
+  const t = durText(turn), r = durText(run);
+  return { turn: t && est + t, run: r && est + r };
+}
+
 // A path as comparable text: slashes, no \wsl.localhost\<distro> prefix, no trailing slash, lower case.
 export const normPath = (p) => (p ?? "").replaceAll("\\", "/").replace(/^\/\/wsl[.]localhost\/[^/]+/i, "").replace(/\/+$/, "").toLowerCase();
 

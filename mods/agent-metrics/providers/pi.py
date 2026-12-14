@@ -14,9 +14,9 @@ pi counts its own cost (usage.cost.total, summed) and knows its context window o
 import glob, json, math, os, sys, time
 
 from . import Provider
-from .common import LIVE_S, epoch_ms, hc_message, mcp_names, read_json, sibling_homes
+from .common import LIVE_S, epoch_ms, hc_message, mcp_names, read_json, sibling_homes, turn_act, turn_open
 
-PI_V = "pi3"      # cache layout of a pi entry
+PI_V = "pi4"      # cache layout of a pi entry
 TOOL_ARGS = ("command", "path", "file_path")  # a toolCall's argument naming what it works on
 
 
@@ -33,7 +33,8 @@ def pi_num(x):
 def pi_zero():
     return {"v": PI_V, "off": 0, "id": None, "cwd": None, "started": None, "provider": None, "model": None,
             "tot": [0, 0, 0, 0], "snap": [0, 0, 0, 0], "by": {}, "turns": 0, "tools": 0, "tool": None,
-            "ctx": 0, "base": None, "hist": [], "cost": 0.0, "costed": False}
+            "ctx": 0, "base": None, "hist": [], "cost": 0.0, "costed": False,
+            "turn_start": None, "turn_ms": None, "run_ms": 0, "turn_rec": False}
 
 
 def pi_tool(call):
@@ -74,8 +75,13 @@ def scan_pi(path, st, events):
             elif t == "message":
                 m = d.get("message") if isinstance(d.get("message"), dict) else {}
                 u = m.get("usage") if isinstance(m.get("usage"), dict) else {}
-                if m.get("role") == "user":
+                role = m.get("role")
+                # pi records no turn duration: the turn's last assistant or tool-result entry ends it
+                if role in ("assistant", "toolResult"):
+                    turn_act(st, epoch_ms(d.get("timestamp")))
+                if role == "user":
                     st["snap"] = list(st["tot"])  # a turn starts here: turn = totals since this prompt
+                    turn_open(st, epoch_ms(d.get("timestamp")))
                     if events is not None and b"<hc from=" in line:
                         c = m.get("content")
                         text = c if isinstance(c, str) else "".join(
@@ -84,7 +90,7 @@ def scan_pi(path, st, events):
                         ev = hc_message(text, d.get("timestamp"), d.get("id"), st["id"] or "?")
                         if ev:
                             events.append(ev)
-                elif m.get("role") == "assistant" and u:
+                elif role == "assistant" and u:
                     raw = [u.get(k) for k in ("input", "output", "cacheRead", "cacheWrite")]
                     if not any(pi_ok(v) for v in raw):
                         continue  # no usable counter at all: a malformed usage is not a request
@@ -182,6 +188,7 @@ class PiProvider(Provider):
                             "in": tot[0], "out": tot[1], "cache_read": tot[2], "cache_write": tot[3],
                             # the whole turn is attributed to the newest model (an approximation: a turn can span a model change)
                             "turn": {"in": turn[0], "out": turn[1], "cr": turn[2], "cw": turn[3], "by": {model: turn}},
+                            "turn_start": st["turn_start"], "turn_ms": st["turn_ms"], "run_ms": st["run_ms"],
                             "turns": st["turns"], "tools": st["tools"], "model": st["model"], "ctx": st["ctx"],
                             "base": st["base"] if st["base"] is not None else 0,
                             "hist": st["hist"], "tool": st["tool"],

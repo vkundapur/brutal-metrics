@@ -264,3 +264,36 @@ test("costTipOf: the agent's own cost says so, the table cost keeps COST_TIP", (
   assert.equal(M.costTipOf({ agent: "claude" }, false), M.COST_TIP);
   assert.equal(M.costTipOf({ agent: "claude" }, true), M.COST_TIP + ". Estimated: a model here has no list price in the table, so its family's price is used");
 });
+
+// ---- TURN and RUN times (part p3) ----
+test("durText: 45s, 1m12, 35m, 1h05; nothing when unknown, never 0s", () => {
+  assert.equal(M.durText(45_000), "45s");
+  assert.equal(M.durText(72_000), "1m12");
+  assert.equal(M.durText(2_100_000), "35m");
+  assert.equal(M.durText(3_900_000), "1h05");
+  assert.equal(M.durText(59_999), "59s");
+  assert.equal(M.durText(3_600_000), "1h00");
+  for (const bad of [null, undefined, 0, -5, NaN, Infinity, "5000"]) assert.equal(M.durText(bad), null, String(bad));
+});
+
+test("turnRun: a working card counts from turn_start, an idle one shows the turn it had", () => {
+  const now = 1_700_000_000_000;
+  const s = { turn_start: now - 50_000, turn_ms: 8_000, run_ms: 600_000 };
+  assert.deepEqual(M.turnRun(s, { working: true, now }), { turn: "50s", run: "10m50" });
+  assert.deepEqual(M.turnRun(s, { working: false, now }), { turn: "8s", run: "10m08" });
+  // working with no turn_start either (a session that never saw a prompt) falls back to the recorded turn
+  assert.deepEqual(M.turnRun({ turn_ms: 12_000, run_ms: 0 }, { working: true, now }), { turn: "12s", run: "12s" });
+});
+
+test("turnRun: unknown is nothing, never 0s, and pi's two figures carry ~", () => {
+  // Grok and Antigravity send none of the three fields
+  assert.deepEqual(M.turnRun({ agent: "grok" }, { working: true, now: 0 }), { turn: null, run: null });
+  assert.deepEqual(M.turnRun(null, {}), { turn: null, run: null });
+  // a turn that has not done anything yet is unknown, not 0s
+  assert.deepEqual(M.turnRun({ turn_start: 1_000, turn_ms: 0, run_ms: 0 }, { working: false, now: 2_000 }), { turn: null, run: null });
+  // an open turn with a known start still counts while working
+  assert.deepEqual(M.turnRun({ agent: "pi", turn_start: 0, turn_ms: null, run_ms: 60_000 }, { working: true, now: 30_000 }),
+    { turn: "~30s", run: "~1m30" });
+  // an unknown turn leaves RUN unknown too: there is nothing to add
+  assert.deepEqual(M.turnRun({ agent: "pi", turn_start: null, turn_ms: null, run_ms: 0 }, {}), { turn: null, run: null });
+});

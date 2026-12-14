@@ -9,7 +9,7 @@ so the receiver's transcript says who sent what and when.
 import glob, json, os, sys, time
 
 from . import Provider
-from .common import VERSION, hc_message, hook_keys, mcp_names, posix_path, read_json
+from .common import VERSION, epoch_ms, hc_message, hook_keys, mcp_names, posix_path, read_json, turn_act, turn_open, turn_recorded
 
 HOME = os.path.expanduser("~")
 CLAUDE = os.path.join(HOME, ".claude")
@@ -50,6 +50,7 @@ def zero():
     return {"off": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "turns": 0, "tools": 0,
             "model": None, "ctx": 0, "last_id": None, "last": None, "cost_by_model": {},
             "base": 0, "hist": [], "tool": None, "title": None, "custom": None,
+            "turn_start": None, "turn_ms": None, "run_ms": 0, "turn_rec": False,
             "turn": {"in": 0, "out": 0, "cr": 0, "cw": 0, "by": {}}, "v": VERSION}
 
 
@@ -137,7 +138,7 @@ def tool_label(c):
 
 
 def scan(path, st, sid=None, events=None):
-    # v6 splits cache writes by TTL (5m/1h), v5 adds the hc message events, v4 the per-turn usage, v3 the session title: an older cache never saw those lines,
+    # v7 adds the turn's start and duration (TURN and RUN on the card), v6 splits cache writes by TTL (5m/1h), v5 adds the hc message events, v4 the per-turn usage, v3 the session title: an older cache never saw those lines,
     # so read the transcript again. Events found are appended to `events`.
     if st.get("v") != VERSION:
         acct = st.get("account")
@@ -178,20 +179,33 @@ def scan(path, st, sid=None, events=None):
                     events.append(ev)
             except Exception:
                 pass
-        user = b'"type":"user"' in line and b'"tool_result"' not in line
-        if not user and b'"usage"' not in line and b'"tool_use"' not in line:
+        user = b'"type":"user"' in line
+        system_turn = b'"turn_duration"' in line
+        if not (user or system_turn) and b'"usage"' not in line and b'"tool_use"' not in line:
             continue
         try:
             d = json.loads(line)
         except Exception:
             continue
+        if system_turn:
+            # the duration Claude Code itself recorded for the turn: it wins over the line timestamps
+            if d.get("type") == "system" and d.get("subtype") == "turn_duration" and not d.get("isSidechain"):
+                turn_recorded(st, d.get("durationMs"))
+            continue
         if user:
+            if d.get("isSidechain"):
+                continue  # a sub-agent's line is not this session's turn
             if is_prompt(d):  # a new turn starts: its usage is counted from zero
                 st["turn"] = {"in": 0, "out": 0, "cr": 0, "cw": 0, "by": {}}
+                turn_open(st, epoch_ms(d.get("timestamp")))
+            elif b'"tool_result"' in line:
+                turn_act(st, epoch_ms(d.get("timestamp")))  # a tool result is agent activity too
             continue
         msg = d.get("message")
         if d.get("type") != "assistant" or not isinstance(msg, dict):
             continue
+        if not d.get("isSidechain"):
+            turn_act(st, epoch_ms(d.get("timestamp")))
         u, mid, model = msg.get("usage"), msg.get("id"), msg.get("model")
         for c in msg.get("content") or []:
             if isinstance(c, dict) and c.get("type") == "tool_use":
@@ -339,6 +353,7 @@ class ClaudeProvider(Provider):
             out.append({"agent": "claude", "pid": pid, "account": st.get("account"), "session": sid, "cwd": cwd, "started": s.get("startedAt"),
                         "mtime": mtime, "in": st["in"], "out": st["out"], "cache_read": st["cr"],
                         "cache_write": st["cw"], "turn": st["turn"], "turns": st["turns"], "tools": st["tools"],
+                        "turn_start": st["turn_start"], "turn_ms": st["turn_ms"], "run_ms": st["run_ms"],
                         "model": st["model"], "ctx": st["ctx"], "base": st["base"], "hist": st["hist"], "tool": st["tool"], "by_model": st["cost_by_model"],
                         "title": st.get("custom") or st.get("title"), "config": config_of(native, root, cwd)})
         return out

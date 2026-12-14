@@ -26,6 +26,10 @@ use (Codex), how full its context window is, and what the session costs.
     estimate of turns left before /compact is due (`COMPACT NOW` in orange once
     it is);
   - the tool the agent is running;
+  - `TURN 1m12 · RUN 35m` at the left of the buttons: how long the current (or last) user turn has
+    been going, and the turns before it. TURN counts up while the agent works. A time the agent
+    recorded is used as recorded; pi keeps no such record, so its two figures carry `~` (estimated).
+    An unknown time shows nothing.
   - a `/COMPACT` button (one click, orange once the line is passed) and a two-click `/CLEAR` button (on a pi
     card the two clicks send pi's `/new`, a new session, instead of `/clear`).
 - **Alerts**: when an agent needs you, the panel turns rust and shows a
