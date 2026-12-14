@@ -49,7 +49,7 @@ def transcript_path(root, cwd, sid):
 def zero():
     return {"off": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "turns": 0, "tools": 0,
             "model": None, "ctx": 0, "last_id": None, "last": None, "cost_by_model": {},
-            "base": 0, "hist": [], "tool": None, "title": None, "custom": None,
+            "base": 0, "peak": 0, "hist": [], "tool": None, "title": None, "custom": None,
             "turn_start": None, "turn_ms": None, "run_ms": 0, "turn_rec": False,
             "turn": {"in": 0, "out": 0, "cr": 0, "cw": 0, "by": {}}, "v": VERSION}
 
@@ -138,7 +138,7 @@ def tool_label(c):
 
 
 def scan(path, st, sid=None, events=None):
-    # v7 adds the turn's start and duration (TURN and RUN on the card), v6 splits cache writes by TTL (5m/1h), v5 adds the hc message events, v4 the per-turn usage, v3 the session title: an older cache never saw those lines,
+    # v8 adds the peak context (the window stays 1M after a compaction), v7 adds the turn's start and duration (TURN and RUN on the card), v6 splits cache writes by TTL (5m/1h), v5 adds the hc message events, v4 the per-turn usage, v3 the session title: an older cache never saw those lines,
     # so read the transcript again. Events found are appended to `events`.
     if st.get("v") != VERSION:
         acct = st.get("account")
@@ -220,6 +220,7 @@ def scan(path, st, sid=None, events=None):
         add(st, u, model, 1)
         st["last_id"], st["last"], st["model"] = mid, [u, model], model
         st["ctx"] = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
+        st["peak"] = max(st["peak"], st["ctx"])
         if not st["base"]:
             st["base"] = st["ctx"]  # first turn: system prompt, tools, rules, skills, MCP
         if mid and mid == st.get("hist_id") and st["hist"]:
@@ -354,7 +355,7 @@ class ClaudeProvider(Provider):
                         "mtime": mtime, "in": st["in"], "out": st["out"], "cache_read": st["cr"],
                         "cache_write": st["cw"], "turn": st["turn"], "turns": st["turns"], "tools": st["tools"],
                         "turn_start": st["turn_start"], "turn_ms": st["turn_ms"], "run_ms": st["run_ms"],
-                        "model": st["model"], "ctx": st["ctx"], "base": st["base"], "hist": st["hist"], "tool": st["tool"], "by_model": st["cost_by_model"],
+                        "model": st["model"], "ctx": st["ctx"], "base": st["base"], "peak": st["peak"], "hist": st["hist"], "tool": st["tool"], "by_model": st["cost_by_model"],
                         "title": st.get("custom") or st.get("title"), "config": config_of(native, root, cwd)})
         return out
 

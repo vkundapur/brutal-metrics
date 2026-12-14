@@ -2,7 +2,7 @@
 import json, os, re
 from datetime import datetime
 
-VERSION = 7     # cache layout of the Claude entries and of the message events; a change makes them be read again
+VERSION = 8     # cache layout of the Claude entries and of the message events; a change makes them be read again
 LIVE_S = 2 * 86400  # a transcript untouched for longer than this is not a running agent
 SUMMARY_MAX = 60
 # A message delivered by hc: the tag opens the text, possibly inside the wrapper Claude Code puts around long pastes.

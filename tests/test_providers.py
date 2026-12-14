@@ -687,6 +687,18 @@ class TurnTimeTests(unittest.TestCase):
         self.assertEqual(self.times(incremental), (T0 + 30_000, None, 8_000))
         self.assertEqual(self.times(incremental), self.times(self.one(self.fresh(), TPI)))
 
+    def test_claude_peak_context_survives_a_compaction(self):
+        import tempfile
+        from providers import claude
+        lines = [{"type": "assistant", "message": {"id": str(n), "model": "m", "usage": {"input_tokens": n}}}
+                 for n in (313000, 133000)]
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:
+            f.write("".join(json.dumps(x, separators=(",", ":")) + "\n" for x in lines))
+            f.flush()
+            st = claude.zero()
+            claude.scan(f.name, st)
+        self.assertEqual((st["ctx"], st["peak"]), (133000, 313000))
+
     def test_stale_cache_entry_is_backfilled(self):
         rows = [c_prompt(T0, "u1"), c_reply(T0 + 10_000, "m1"), c_prompt(T0 + 60_000, "u2"), c_reply(T0 + 65_000, "m2")]
         path = self.claude_rows(rows)

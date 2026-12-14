@@ -17,6 +17,8 @@ test("window is inferred: over 200k means 1M; a reported window wins", () => {
   assert.equal(M.winOf({ ctx: 150_000 }), 200_000);
   assert.equal(M.winOf({ ctx: 250_000 }), 1_000_000);
   assert.equal(M.winOf({ ctx: 10, window: 400_000 }), 400_000);
+  // after a compaction the context is small again, but the window it once needed has not shrunk
+  assert.equal(M.winOf({ ctx: 133_000, peak: 313_000 }), 1_000_000);
 });
 
 test("kindOfApp and isCodex", () => {

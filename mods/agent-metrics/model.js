@@ -32,12 +32,12 @@ export const PRICES = {
 export const FAMILY = [[/fable|mythos/, "claude-fable-5-2"], [/opus/, "claude-opus-5-5"], [/haiku/, "claude-haiku-5-5"], [/./, "claude-sonnet-5-5"]];
 export const COST_TIP = "API-equivalent cost at Anthropic list prices, not what a subscription is billed";
 export const WARN = 0.6, HIGH = 0.8;
-// Context window: Claude Code reports no limit, so infer it (over 200k means the 1M window).
+// Context window: Claude Code reports no limit, so infer it (ever over 200k means the 1M window).
 export const windowOf = (ctx) => (ctx > 200_000 ? 1_000_000 : 200_000);
 // A session's window: Codex reports its own; Claude's is inferred from the context size; pi reports its own only
 // for models listed in its models.json, so a missing window means unknown — the panel shows the context size
 // without a limit.
-export const winOf = (s) => (s?.agent === "pi" && !s.window ? null : s?.window || windowOf(s?.ctx ?? 0));
+export const winOf = (s) => (s?.agent === "pi" && !s.window ? null : s?.window || windowOf(Math.max(s?.ctx ?? 0, s?.peak ?? 0)));
 // Which agent a session or a terminal is: "claude", "codex", "grok", "pi", or null when the terminal doesn't say.
 // pi matches the whole name only, so an app called `api` or `copilot` is not read as pi.
 export const kindOfApp = (app) => (/codex/i.test(app ?? "") ? "codex" : /claude/i.test(app ?? "") ? "claude" : /grok/i.test(app ?? "") ? "grok" : /antigravity|^agy$/i.test(app ?? "") ? "antigravity" : /^pi$/i.test(app ?? "") ? "pi" : null);
