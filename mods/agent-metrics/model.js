@@ -106,15 +106,73 @@ export function wslPath(p) {
   return m ? `/mnt/${m[1].toLowerCase()}/${m[2]}` : u;
 }
 
-// ~N turns until the window is full, from the average growth of the last turns (null when not growing).
+// ~N turns until the 80% line, where the card asks for /compact (null when not growing or the window is unknown).
+// An estimate from the average growth of recent positive context samples: several providers record per request.
 export function turnsLeft(s) {
   if (winOf(s) === null) return null;
   const h = s?.hist ?? [], d = [];
   for (let i = 1; i < h.length; i++) if (h[i] > h[i - 1]) d.push(h[i] - h[i - 1]);
   if (d.length < 2) return null;
   const avg = d.reduce((x, y) => x + y, 0) / d.length;
-  return Math.max(0, Math.ceil((winOf(s) - s.ctx) / avg));
+  return Math.max(0, Math.ceil((winOf(s) * HIGH - s.ctx) / avg));
 }
+
+// A card's context bar: 20 segments, filled = ceil(ctx / win * 20); the filled ones past the line are orange.
+export const BAR_SEGS = 20;
+export const HIGH_SEG = Math.round(BAR_SEGS * HIGH);  // 16: the marker sits after this segment
+// Whether /compact is due: at or past the line, on the unrounded ratio.
+export const atLine = (s) => winOf(s) !== null && (s?.ctx ?? 0) / winOf(s) >= HIGH;
+
+// One segment per cell: "base" (system prompt, tools, rules, MCP), "conv", "high" (past the line) or "free".
+// An unknown window has no limit to fill against: an empty bar and no marker.
+export function barSegments(s) {
+  const win = winOf(s);
+  if (win === null) return Array(BAR_SEGS).fill("free");
+  const ctx = s?.ctx ?? 0;
+  const n = Math.min(BAR_SEGS, Math.ceil((ctx / win) * BAR_SEGS));
+  const base = Math.min(s?.base ?? 0, ctx);
+  const nb = base > 0 ? Math.min(n, Math.max(1, Math.round((base / win) * BAR_SEGS))) : 0;
+  return Array.from({ length: BAR_SEGS }, (_, i) => (i < nb ? "base" : i < n ? (i >= HIGH_SEG ? "high" : "conv") : "free"));
+}
+
+// The panel's headline: what the agents in scope are doing, in one line.
+//   working: N WORKING, plus · N WAITING when a parent waits; waiting alone: N WAITING; neither: ALL IDLE.
+export function headlineOf({ count = 0, working = 0, waiting = 0, loading = false, failed = false } = {}) {
+  if (loading) return "READING…";
+  if (failed) return "READ FAILED";
+  if (!count) return "NO AGENTS";
+  const w = (n, word) => `${n} ${word}`;
+  if (working) return w(working, "WORKING") + (waiting ? ` · ${w(waiting, "WAITING")}` : "");
+  return waiting ? w(waiting, "WAITING") : "ALL IDLE";
+}
+
+// The status badge: NEEDS YOU, WAITING N, or the state in caps with how long it has been so (AgentInfo.since).
+// An idle or done agent keeps its time from DONE to IDLE (acknowledging does not reset `since`); a child
+// terminal reports no `since`, so it shows the word alone.
+export function statusLabel(state, { wait = 0, since = null, now = Date.now() } = {}) {
+  if (state === "blocked") return "NEEDS YOU";
+  if (state === "waiting") return `WAITING ${wait}`;
+  const word = String(state ?? "idle").toUpperCase();
+  return (state === "idle" || state === "done") && Number.isFinite(since) ? `${word} ${age(now - since)}` : word;
+}
+
+// Whole-session cost of the agents in scope, in both views. A row is priced when it has a session and
+// sessionCost() is not null (a reported 0 is a price); PARTIAL when any row, session or not, is unpriced;
+// "—" when none is priced at all.
+export function costSummary(rows) {
+  let usd = 0, estimated = false, priced = 0, unpriced = 0;
+  for (const s of rows ?? []) {
+    const c = s ? sessionCost(s) : null;
+    if (!c) { unpriced++; continue; }
+    priced++; usd += c.usd; if (c.estimated) estimated = true;
+  }
+  return { usd, estimated, priced, unpriced };
+}
+export const costLine = (rows) => {
+  const c = costSummary(rows);
+  if (!c.priced) return "SESSION —";
+  return `SESSION ${moneyOf(c.usd, c.estimated)}` + (c.unpriced ? " · PARTIAL" : "");
+};
 
 // Time since the last activity: now, 5m, 2h, 3d.
 export const age = (ms) => { const m = Math.floor(ms / 60000); return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`; };
@@ -211,7 +269,7 @@ export function detailRows(d, now) {
     ["CONTEXT", d.win === null ? fmt(d.ctx) : `${fmt(d.ctx)} / ${fmt(d.win)} (${Math.round((d.ctx / d.win) * 100)}%)`],
     ["BASE", `${fmt(d.base)} (system prompt, tools, rules, MCP)`],
     ["CACHE HIT", `${d.cachePct}%`],
-    ["TURNS LEFT", d.left === null ? "—" : `~${d.left > 99 ? "99+" : d.left}`],
+    ["TO COMPACT", d.left === null ? "—" : d.left > 0 ? `~${d.left > 99 ? "99+" : d.left}` : "NOW"],
     ["TOKENS · SESSION", tok(d.tokens)],
     ["TOKENS · LAST TURN", tok(d.turn)],
     ["TURNS", String(d.turns)],

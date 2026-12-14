@@ -43,11 +43,86 @@ test("turnOf maps the turn object to a session-shaped usage", () => {
   assert.equal(M.turnOf(bare), bare);
 });
 
-test("turnsLeft: null when not growing, else turns until the window is full", () => {
+test("turnsLeft: null when not growing, else turns until the 80% line", () => {
   assert.equal(M.turnsLeft({ hist: [10, 10, 10], ctx: 10 }), null);
   assert.equal(M.turnsLeft({ hist: [1000] , ctx: 1000 }), null);
-  // grows 10k a turn, 100k used of 200k: 10 turns left
-  assert.equal(M.turnsLeft({ hist: [80_000, 90_000, 100_000], ctx: 100_000 }), 10);
+  // grows 10k a turn, 100k used of 200k: the 80% line (160k) is 6 turns away
+  assert.equal(M.turnsLeft({ hist: [80_000, 90_000, 100_000], ctx: 100_000 }), 6);
+  // at or past the line there is nothing left to gain
+  assert.equal(M.turnsLeft({ hist: [140_000, 150_000, 170_000], ctx: 170_000 }), 0);
+});
+
+test("barSegments: 20 cells, ceil fill, orange only past the 16th", () => {
+  const seg = (ctx, over = {}) => M.barSegments({ ctx, base: 0, window: 200_000, ...over });
+  const count = (a, k) => a.filter((x) => x === k).length;
+  const below = seg(158_000);  // 79%
+  assert.equal(below.length, 20);
+  assert.equal(count(below, "conv"), 16);
+  assert.equal(count(below, "high"), 0);
+  const at = seg(160_000);  // exactly 80%: 16 filled, nothing orange
+  assert.equal(count(at, "conv"), 16);
+  assert.equal(count(at, "high"), 0);
+  const past = seg(160_200);  // 80.1%: ceil fills 17, one orange
+  assert.equal(count(past, "high"), 1);
+  assert.equal(count(past, "conv"), 16);
+  const full = seg(200_000);  // 20 filled, the last four orange
+  assert.equal(count(full, "high"), 4);
+  assert.equal(count(full, "free"), 0);
+  // base first (system prompt, tools, rules, MCP), then the conversation
+  const based = seg(30_000, { base: 20_000 });
+  assert.equal(count(based, "base"), 2);
+  assert.equal(based[2], "conv");
+  // a base larger than the context never overfills the bar
+  const clamped = seg(1_000, { base: 5_000 });
+  assert.equal(count(clamped, "base"), 1);
+  assert.equal(count(clamped, "free"), 19);
+  // unknown window: no limit to fill against, so no marker and an empty bar
+  const unknown = M.barSegments({ agent: "pi", ctx: 10 });
+  assert.deepEqual(unknown, Array(20).fill("free"));
+});
+
+test("atLine: at or past 80% of a known window", () => {
+  assert.equal(M.atLine({ ctx: 158_000 }), false);
+  assert.equal(M.atLine({ ctx: 160_000 }), true);
+  assert.equal(M.atLine({ ctx: 160_200 }), true);
+  assert.equal(M.atLine({ agent: "pi", ctx: 10 }), false);
+  assert.equal(M.atLine(null), false);
+});
+
+test("headline: working, waiting, both, neither, and the read states", () => {
+  const h = M.headlineOf;
+  assert.equal(h({ count: 2, working: 2 }), "2 WORKING");
+  assert.equal(h({ count: 3, working: 2, waiting: 1 }), "2 WORKING · 1 WAITING");
+  assert.equal(h({ count: 1, working: 0, waiting: 1 }), "1 WAITING");
+  assert.equal(h({ count: 2, working: 0, waiting: 0 }), "ALL IDLE");
+  assert.equal(h({ count: 0, loading: true }), "READING…");
+  assert.equal(h({ count: 0, failed: true }), "READ FAILED");
+  assert.equal(h({ count: 0 }), "NO AGENTS");
+});
+
+test("statusLabel: idle and done carry how long, a child without a time shows the word", () => {
+  const now = 1_700_000_000_000;
+  assert.equal(M.statusLabel("idle", { since: now - 4 * 60_000, now }), "IDLE 4m");
+  assert.equal(M.statusLabel("done", { since: now - 4 * 60_000, now }), "DONE 4m");
+  assert.equal(M.statusLabel("idle", { since: null, now }), "IDLE");
+  assert.equal(M.statusLabel("idle"), "IDLE");
+  assert.equal(M.statusLabel("blocked", { since: now, now }), "NEEDS YOU");
+  assert.equal(M.statusLabel("waiting", { wait: 2 }), "WAITING 2");
+  assert.equal(M.statusLabel("working", { since: now - 60_000, now }), "WORKING");
+});
+
+test("cost: all priced, mixed, none; a reported zero and an estimate", () => {
+  const claude = { agent: "claude", by_model: { "claude-sonnet-5-5": [1_000_000, 0, 0, 0, 0] } };
+  const codex = { agent: "codex", by_model: {} };
+  assert.equal(M.costLine([claude]), "SESSION $2.00");
+  assert.equal(M.costLine([claude, codex, null]), "SESSION $2.00 · PARTIAL");  // an agent with no session is unpriced
+  assert.equal(M.costLine([codex, null]), "SESSION —");
+  assert.equal(M.costLine([]), "SESSION —");
+  assert.equal(M.costLine([{ agent: "pi", cost_usd: 0, by_model: {} }]), "SESSION $0.00");  // a reported 0 is a price
+  assert.equal(M.costLine([{ agent: "claude", by_model: { "claude-sonnet-9-9": [1_000_000, 0, 0, 0, 0] } }]), "SESSION ~$2.00");
+  // the whole session, whatever the card shows: a turn's tokens never change the total
+  const withTurn = { ...claude, turn: { in: 1, out: 1, cr: 0, cw: 0, by: {} } };
+  assert.equal(M.costLine([withTurn]), M.costLine([claude]));
 });
 
 test("age", () => {

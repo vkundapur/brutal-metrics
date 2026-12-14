@@ -5,7 +5,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, HoverCard } from "gpui-base";
 import { avatar, animated } from "./avatar.js";
 import { SCOPE_KEY, SCOPES, normDir, inScope } from "./scope.js";
-import { HIGH, detailOf, detailRows, winOf, kindOfApp, kindInfo, isCodex, fmt, moneyOf, costTipOf, sessionCost, acctName, acctKey, turnOf, wslPath, turnsLeft, age, normPath, matchSessions } from "./model.js";
+import { HIGH, HIGH_SEG, atLine, barSegments, costLine, detailOf, detailRows, headlineOf, statusLabel, winOf, kindOfApp, kindInfo, isCodex, fmt, moneyOf, sessionCost, acctName, acctKey, turnOf, wslPath, turnsLeft, normPath, matchSessions } from "./model.js";
 import { spaces, agents, terminals, panes, focused, exec, hc, appHome, home, window, theme, run, shared, setShared, settings, props as blockProps, openOverlay, closeOverlay } from "herdr";
 
 // Feed for the Flow tab (agent-flow): the collector's message events, `to` resolved here by match().
@@ -19,11 +19,14 @@ const ASK_TEXT = "Resuma em até 5 linhas: o que você está fazendo agora, o qu
 
 const DISTRO = "Ubuntu";
 const REFRESH_MS = 5000;
-const AUTO_MS = 8000; // play: how long each tab stays before the next
 // Herdr stops an exec after 30s unless told otherwise, and a first read of many long transcripts can pass that.
 const COLLECT_MS = 120000;
 const STUCK_MS = COLLECT_MS + 15000; // a collector run older than this is treated as hung
 const scriptPath = () => wslPath(appHome()) + "/mods/agent-metrics/collect.py";
+
+// Colors of the status panel: the design's navy, not the theme's gray block. The orange is the 80% line
+// (the filled segments past it, the context figure and /COMPACT).
+const PANEL_BG = "#1b2336", PANEL_EDGE = "#34425f", PANEL_MUTED = "#a9b4cc", PANEL_TEXT = "#ececee", LINE_C = "#e8883a";
 
 // Low-poly rainbow border for a working agent's card: flat rainbow facets, alternately lit and shaded,
 // stepping one facet per tick (the avatar's 200ms timer). An overlay: no size change, takes no clicks.
@@ -68,19 +71,14 @@ export default class AgentMetrics extends View {
     this.width = 300;
     this.busy = false;
     this.tick = 0; this.anim = false;
-    this.auto = false; this.autoAt = 0; // play/pause: rotate the tabs
-   
-    this.view = "total"; // "total" = whole session (default), "turn" = last turn, "cost" = session cost
+
+    this.view = "total"; // "total" = whole session (default), "turn" = last turn
     // Avatars step through their poses only while some agent is active (each tick redraws the window).
     cx.timer.every(200, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
     cx.timer.every(1000, (cx) => {
       const rt = shared(RETRY_KEY);
       if (typeof rt === "number" && rt > (this.retryAt ?? 0)) { this.retryAt = rt; this.busy = false; this.refresh(cx); }
-      if (!this.auto || Date.now() - this.autoAt < AUTO_MS) return;
-      const order = ["total", "turn", "cost"];
-      this.view = order[(order.indexOf(this.view) + 1) % order.length];
-      this.autoAt = Date.now();
-      cx.notify();
+      cx.notify(); // an idle/done stamp counts up each minute, even while the collector is stalled
     });
     cx.timer.every(REFRESH_MS, (cx) => this.refresh(cx));
     this.refresh(cx);
@@ -172,13 +170,12 @@ export default class AgentMetrics extends View {
     return matchSessions(this.data?.sessions ?? [], list, { created: this.created, titleOf, folderOf, kinds, rolled: this.rolled });
   }
 
-  // Brutalist summary: big mono numbers, thick borders, solid blocks. Turns red and blinks when someone is needed.
-  hero(t, { space, rows, loading, tips, headline, totalTok, totalUsd, totalEst, cachePct, ctxPct, cfg, needs, waiting, accounts }) {
+  // Status panel: navy, thin rules, mono caps. Turns rust and blinks while someone is needed.
+  hero(t, { rows, loading, tips, headline, totalTok, cost, cachePct, ctxPct, cfg, needs }) {
     const MONO = "JetBrains Mono";
-    const ACCT = "#7f8f9a"; // account tag: a cool, dim slate between the palette's #7a8076 and #95a7a7
     const hot = needs > 0;
-    // Palette grays from the reference still; rust (#95553a) when someone is needed.
-    const bg = hot ? "#95553a" : "#7a8076", fg = "#0a1312", edge = hot ? "#b09270" : "#95a7a7";
+    // Palette: the design's navy, or rust when someone needs a human.
+    const bg = hot ? "#95553a" : PANEL_BG, fg = PANEL_TEXT, muted = PANEL_MUTED, edge = hot ? "#b09270" : PANEL_EDGE;
     // Hover card: rests on `trigger` for 250ms, then lists `lines` ([name, value]) under a title.
     const MAXL = 10;
     const hov = (id, trigger, title, lines) => {
@@ -191,74 +188,64 @@ export default class AgentMetrics extends View {
         .when(lines.length > MAXL, (el) => el.child(div().text_size(9.5).font_family(MONO).text_color(t.dim).child(`+${lines.length - MAXL} more`)));
       return HoverCard.new(id).open_delay(250).trigger(trigger).content(card);
     };
-    // A round icon button: 18px circle, 2px ink border, filled when `on`.
-    const circle = (id, on) => div().id(id).flex_none().w(18).h(18).flex().items_center().justify_center().cursor_pointer()
-      .rounded_full().border(2).border_color(fg).bg(on ? fg : "#00000000").text_color(on ? bg : fg);
-    // Compact stat cell: value over label, centered, thin rule on the right. `warn` tints the value;
+    // Compact stat cell: value over label, centered, thin rule on the right. `warn` tints the value at the line;
     // `lines` (optional) are what its hover card lists.
     const cell = (value, label, last, warn, lines) => {
       const el = v_flex().w_full().min_w(0).px(4).py(4).items_center()
-        .when(!last, (e) => e.border_r(2).border_color(fg))
-        .child(div().text_size(15).font_family(MONO).font_black().text_color(warn ? "#522d1b" : fg).truncate().child(value))
-        .child(div().text_size(9).font_family(MONO).font_bold().text_color(fg).child(label));
+        .when(!last, (e) => e.border_r(2).border_color(edge))
+        .child(div().text_size(15).font_family(MONO).font_black().text_color(warn ? LINE_C : fg).truncate().child(value))
+        .child(div().text_size(9).font_family(MONO).font_bold().text_color(muted).child(label));
       return div().flex_1().min_w(0).child(hov(`hov-${label}`, el, label, lines));
     };
+    // Scope switch: the shown space, agents in the focused folder, or every agent (shared with the Flow tab).
+    const scopeBtn = ([k, label, tip]) => {
+      const on = (shared(SCOPE_KEY) ?? "space") === k;
+      return div().id(`scope-${k}`).flex_none().px(6).h(15).flex().items_center().justify_center().cursor_pointer()
+        .text_size(9).font_family(MONO).font_black().border(1).border_color(edge)
+        .bg(on ? fg : "#00000000").text_color(on ? bg : muted).tooltip(tip)
+        .on_click((_e, cx) => { cx.stop_propagation(); setShared(SCOPE_KEY, k); cx.notify(); })
+        .child(label);
+    };
     return div().flex_none().p(8).child(v_flex().w_full().border(3).border_color(edge).bg(bg)
-      // Headline: one line on what the agents are doing; the blocked and waiting chips sit beside it.
-      .child(h_flex().px(10).pt(6).items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_size(11).font_family(MONO).font_black().text_color(fg)
+      // 1. Scope on the left, what the agents are doing on the right.
+      .child(h_flex().px(10).pt(6).items_center().gap(6)
+        .children(SCOPES.map(scopeBtn))
+        .child(div().flex_1().min_w(0))
+        .child(div().min_w(0).truncate().text_size(11).font_family(MONO).font_black().text_color(fg)
           .when(loading, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 })).child(headline))
-        .when(hot, (el) => el.child(div().px(6).bg(fg).text_size(11).font_family(MONO).font_black().text_color(bg).loop("opacity", { from: 0.25, to: 1, period: 650 }).child(`${needs} NEEDS YOU`)))
-        .when(!hot && waiting > 0, (el) => el.child(div().px(6).border(2).border_color(fg).text_size(11).font_family(MONO).font_black().text_color(fg).loop("opacity", { from: 0.4, to: 1, period: 1500 }).child(`${waiting} WAITING`)))
-        // Accounts: shown on hover only, so a screenshot of the panel carries no email.
-        // Round icon buttons: info (hover) | play/pause (click), one visual pattern.
-        .child(hov("hov-accounts", circle("accounts-info", false).child(svg("mods/agent-metrics/info.svg").size(10)), accounts.length > 1 ? `${accounts.length} ACCOUNTS` : "ACCOUNT",
-          (accounts.length ? accounts : [{ name: "?", n: 0 }]).map((x) => [x.name, [x.org, x.n ? `×${x.n}` : null].filter(Boolean).join(" ")])))
-        .child(div().flex_none().w(2).h(14).bg(fg))
-        // Play/pause: cycles SESSION > LAST TURN > COST on a timer.
-        .child(circle("view-auto", this.auto)
-          .tooltip(this.auto ? "Pause: stop cycling the tabs" : `Play: cycle SESSION, LAST TURN and COST every ${AUTO_MS / 1000}s`)
-          .on_click((_e, cx) => { cx.stop_propagation(); this.auto = !this.auto; this.autoAt = Date.now(); cx.notify(); })
-          .child(svg(this.auto ? "mods/agent-metrics/pause.svg" : "mods/agent-metrics/play.svg").size(8))))
-      // Views on the left, stacked (SESSION, LAST TURN, COST); the one big figure on the right, centered,
-      // never cut: it shrinks with its length. Saves a row of height.
+        .when(hot, (el) => el.child(div().px(6).bg(fg).text_size(11).font_family(MONO).font_black().text_color(bg).loop("opacity", { from: 0.25, to: 1, period: 650 }).child(`${needs} NEEDS YOU`))))
+      // 2. The view on the left, the token total in the middle, the session's cost under it.
       .child(h_flex().px(10).pt(6).pb(4).gap(10).items_center()
         .child(v_flex().flex_none().w(86).gap(4)
-          .children([["total", "SESSION"], ["turn", "LAST TURN"], ["cost", "COST"]].map(([k, label]) => {
+          .children([["total", "SESSION", "Tokens and cache of the whole session"], ["turn", "LAST TURN", "Tokens and cache since the last prompt"]].map(([k, label, tip]) => {
             const on = this.view === k;
             return div().id(`view-${k}`).w_full().h(18).flex().items_center().justify_center().cursor_pointer()
-              .text_size(10).font_family(MONO).font_black().border(2).border_color(fg)
-              .bg(on ? fg : "#00000000").text_color(on ? bg : fg)
-              .tooltip(k === "turn" ? "Tokens and cache since the last prompt" : k === "cost" ? "Estimated API-equivalent cost of the whole session" : "Tokens and cache of the whole session")
-              .on_click((_e, cx) => { cx.stop_propagation(); this.view = k; this.autoAt = Date.now(); cx.notify(); })
+              .text_size(10).font_family(MONO).font_black().border(2).border_color(edge)
+              .bg(on ? fg : "#00000000").text_color(on ? bg : muted)
+              .tooltip(tip)
+              .on_click((_e, cx) => { cx.stop_propagation(); this.view = k; cx.notify(); })
               .child(label);
           })))
         .child((() => {
-          const txt = loading ? "…" : this.view === "cost" ? moneyOf(totalUsd, totalEst) : fmt(totalTok);
+          const txt = loading ? "…" : fmt(totalTok);
           const size = txt.length <= 5 ? 42 : txt.length <= 7 ? 34 : txt.length <= 9 ? 28 : 22;
           const fig = v_flex().id("tokens-total").w_full().py(2).items_center().justify_center()
             .child(div().text_size(size).line_height(1).font_family(MONO).font_black().text_color(fg).child(txt))
-            .child(div().mt(3).text_size(9).line_height(1).font_family(MONO).font_bold().text_color(fg).child(this.view === "cost" ? "EST. COST" : "TOKENS"));
-          return div().flex_1().min_w(0).child(hov("hov-figure", fig, this.view === "cost" ? "COST BY AGENT" : "TOKENS BY AGENT", tips.figure));
+            .child(div().mt(3).text_size(9).line_height(1).font_family(MONO).font_bold().text_color(muted).child("TOKENS"))
+            .child(div().id("cost-total").mt(3).text_size(9).line_height(1).font_family(MONO).font_bold().text_color(muted).child(cost));
+          return div().flex_1().min_w(0).child(hov("hov-figure", fig, "TOKENS AND COST BY AGENT", tips.figure));
         })()))
-      .child(h_flex().border_t(2).border_color(fg)
-        .child(cell(String(rows.length), "AGENTS", false, false, tips.agents))
+      // 3. Cache, the fullest context, the agent count: today's formulas and hover lists.
+      .child(h_flex().border_t(2).border_color(edge)
         .child(cell(loading ? "…" : `${cachePct}%`, "CACHE", false, false, tips.cache))
-        .child(cell(loading ? "…" : `${Math.round(ctxPct * 100)}%`, "CTX MAX", true, !loading && ctxPct >= HIGH, tips.ctx)))
-      .child(h_flex().border_t(2).border_color(fg)
-        .child(cell(loading ? "…" : String(cfg.plugins), "PLUGINS", false, false, tips.plugins))
-        .child(cell(loading ? "…" : String(cfg.mcp), "MCP", false, false, tips.mcp))
-        .child(cell(loading ? "…" : String(cfg.hooks), "HOOKS", true, false, tips.hooks)))
-      .child(h_flex().border_t(2).border_color(fg).px(10).py(5).gap(6).items_center()
-        .child(div().flex_none().text_size(9).font_family(MONO).font_bold().text_color(fg).child("SCOPE"))
-        .children(SCOPES.map(([k, label, tip]) => {
-          const on = (shared(SCOPE_KEY) ?? "space") === k;
-          return div().id(`scope-${k}`).flex_1().h(15).flex().items_center().justify_center().cursor_pointer()
-            .text_size(9).font_family(MONO).font_black().border(1).border_color(fg)
-            .bg(on ? fg : "#00000000").text_color(on ? bg : fg).tooltip(tip)
-            .on_click((_e, cx) => { cx.stop_propagation(); setShared(SCOPE_KEY, k); cx.notify(); })
-            .child(label);
-        })))
+        .child(cell(loading ? "…" : `${Math.round(ctxPct * 100)}%`, "CTX MAX", false, !loading && ctxPct >= HIGH, tips.ctx))
+        .child(cell(String(rows.length), "AGENTS", true, false, tips.agents)))
+      // 4. What the folders in scope have configured, each part keeping its hover list.
+      .child(h_flex().border_t(2).border_color(edge).px(10).py(5).items_center().gap(6)
+        .children([["PLUGINS", cfg.plugins, tips.plugins], ["MCP", cfg.mcp, tips.mcp], ["HOOKS", cfg.hooks, tips.hooks]].flatMap(([label, n, lines], i) => [
+          ...(i ? [div().flex_none().text_size(9).font_family(MONO).font_bold().text_color(muted).child("·")] : []),
+          hov(`hov-${label}`, div().flex_none().text_size(9).font_family(MONO).font_bold().text_color(muted).child(`${loading ? "…" : n} ${label}`), label, lines),
+        ])))
     );
   }
 
@@ -345,8 +332,8 @@ export default class AgentMetrics extends View {
       const s = sess[a.address];
       const u = this.view === "turn" ? turnOf(s) : s;
       const kind = s?.agent ?? kindOfApp(agents().find((x) => x.address === a.address)?.app);
-      // Cost only in the COST tab. No price applies to every agent (Codex runs on a plan: its card shows plan use).
-      const cost = this.view === "cost" && s ? sessionCost(s) : null;
+      // The whole session's cost, in both views; Codex runs on a plan and has no per-token price.
+      const cost = s ? sessionCost(s) : null;
       return { a, name: a.name, kids, state, s, u, usd: cost?.usd ?? 0, est: cost?.estimated ?? false, priced: Boolean(cost), kind };
     });
 
@@ -360,7 +347,6 @@ export default class AgentMetrics extends View {
     const accounts = [...tally.values()].sort((x, y) => y.n - x.n);
     const mainAcct = accounts[0]?.name;
     this.anim = rows.some((r) => animated(r.state));
-    const totalUsd = rows.reduce((x, r) => x + r.usd, 0), totalEst = rows.some((r) => r.est);
     const totalTok = rows.reduce((x, r) => x + (r.u ? r.u.in + r.u.out + r.u.cache_write : 0), 0);
     // Space-wide cache hit (same formula as a card) and the fullest context among its agents.
     const cs = rows.filter((r) => r.s);
@@ -384,25 +370,24 @@ export default class AgentMetrics extends View {
 
     const stamp = (r) => {
       const c = color[r.state] ?? t.dim, solid = r.state === "blocked" || r.state === "waiting" || r.state === "working";
+      // An idle or done badge carries how long (AgentInfo.since); a child terminal has none, so it shows the word.
+      const since = agents().find((x) => x.address === r.a.address)?.since ?? null;
       const el = div().flex_none().px(6).h(18).flex().items_center().text_size(10.5).font_family(MONO).font_black()
-        .border(2).border_color(c).bg(solid ? c : "#00000000").text_color(solid ? (t.accent_foreground ?? t.background) : c).child(label(r));
+        .border(2).border_color(c).bg(solid ? c : "#00000000").text_color(solid ? (t.accent_foreground ?? t.background) : c)
+        .child(statusLabel(r.state, { wait: r.kids.length, since, now: Date.now() }));
       if (r.state === "blocked") return el.loop("opacity", { from: 0.2, to: 1, period: 650 });
       if (r.state === "waiting") return el.loop("opacity", { from: 0.45, to: 1, period: 1500 });
       return el;
     };
 
-    // Context bar like /context: base (system prompt, tools, rules, skills, MCP = the session's first turn),
-    // conversation (the rest), free. Palette: gray, sand, rust when nearly full.
-    const SEGS = 24;
-    const BASE_C = "#7a8076", CONV_C = "#b09270", HIGH_C = "#95553a", FREE_C = "#1d1e19";
+    // Context bar: 20 segments, base (system prompt, tools, rules, skills, MCP = the session's first turn) gray,
+    // conversation sand, the ones past the 80% line orange, and a marker sitting on the line.
+    const SEG_C = { base: "#7a8076", conv: "#b09270", high: LINE_C, free: "#1d1e19" };
     const bar = (r) => {
-      const ctx = r.s?.ctx ?? 0, win = winOf(r.s), base = Math.min(r.s?.base ?? 0, ctx);
-      // Unknown window (pi model with no models.json entry): no limit to fill against, so free segments only.
-      const nBase = win === null ? 0 : base > 0 ? Math.max(1, Math.round((base / win) * SEGS)) : 0;
-      const nUsed = win === null ? 0 : Math.min(SEGS, Math.max(nBase, Math.round((ctx / win) * SEGS)));
-      const conv = win !== null && ctx / win >= HIGH ? HIGH_C : CONV_C;
-      return h_flex().h(5).w_full().gap(2).children(Array.from({ length: SEGS }, (_, i) =>
-        div().flex_1().h_full().bg(i < nBase ? BASE_C : i < nUsed ? conv : FREE_C)));
+      const cells = barSegments(r.s).map((k) => div().flex_1().h_full().bg(SEG_C[k]));
+      // Unknown window (pi model with no models.json entry): no limit to fill against, so no marker either.
+      const mark = winOf(r.s) === null ? [] : [div().flex_none().w(1).h_full().bg("#95a7a7")];
+      return h_flex().h(5).w_full().gap(2).children([...cells.slice(0, HIGH_SEG), ...mark, ...cells.slice(HIGH_SEG)]);
     };
 
     // /clear: types /clear into the agent's terminal, starting a fresh context. It throws the conversation
@@ -434,21 +419,25 @@ export default class AgentMetrics extends View {
         .child(armed ? "CONFIRM?" : cmd.toUpperCase());
     };
 
-    // /compact: summarizes the conversation in place, so nothing is lost and one click is enough.
-    const compactBtn = (r) => div().id(`cmp-${r.a.address}`).flex_none().px(6).h(18).flex().items_center()
-      .text_size(10.5).font_family(MONO).font_black().cursor_pointer()
-      .border(2).border_color(t.border).text_color(t.muted)
-      .hover((s) => s.border_color(t.foreground).text_color(t.foreground))
-      .tooltip("Run /compact in this agent")
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        hc(["send", r.a.address, "/compact"]).catch((e) => { this.error = String(e?.message ?? e); cx.notify(); });
-      })
-      .child("/COMPACT");
+    // /compact: summarizes the conversation in place, so nothing is lost and one click is enough. At or past
+    // the 80% line it turns orange: that is the card asking for it.
+    const compactBtn = (r) => {
+      const due = atLine(r.s);
+      return div().id(`cmp-${r.a.address}`).flex_none().px(6).h(18).flex().items_center()
+        .text_size(10.5).font_family(MONO).font_black().cursor_pointer()
+        .border(2).border_color(due ? LINE_C : t.border).text_color(due ? LINE_C : t.muted)
+        .hover((s) => s.border_color(due ? LINE_C : t.foreground).text_color(due ? LINE_C : t.foreground))
+        .tooltip("Run /compact in this agent")
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          hc(["send", r.a.address, "/compact"]).catch((e) => { this.error = String(e?.message ?? e); cx.notify(); });
+        })
+        .child("/COMPACT");
+    };
 
     const row = (r) => {
       const c = color[r.state] ?? t.dim, hot = r.state === "blocked", s = r.s, ctx = s?.ctx ?? 0;
-      const ink = hot ? c : t.foreground, win = winOf(s), pct = s && win !== null ? ctx / win : 0;
+      const ink = hot ? c : t.foreground, win = winOf(s);
       // Codex: the share of the plan's rate limit used (its primary window).
       const plan = isCodex(s) ? s.plan : null;
       const planPct = plan?.used != null ? Math.round(plan.used) : null;
@@ -490,23 +479,25 @@ export default class AgentMetrics extends View {
           .child(h_flex().gap(8).items_baseline().text_size(11).font_family(MONO).text_color(t.muted)
             .when(!s, (el) => el.child(div().font_bold().text_color(ink).when(loading, (e) => e.loop("opacity", { from: 0.35, to: 1, period: 1200 })).child(loading ? "READING…" : "NO DATA")))
             .when(Boolean(s), (el) => {
-              // Narrow panels: context and the right-hand figure always show; the secondary items give way first,
-              // elapsed time, then turns left, then cache (estimated mono widths against the room).
-              const ctxTxt = win === null ? fmt(ctx) : `${fmt(ctx)}/${fmt(win)}`, rightTxt = isCodex(s) ? (planPct === null ? "—" : `${planPct}%`) : this.view === "cost" ? (r.priced ? moneyOf(r.usd, r.est) : "—") : fmt(r.u.in + r.u.out + r.u.cache_write);
+              // Narrow panels: the context figure, COMPACT NOW and the right-hand figure always show; the cache
+              // share gives way first (the elapsed time left this line for the status badge).
+              const at = atLine(s);
+              const ctxTxt = win === null ? fmt(ctx) : `${fmt(ctx)}/${fmt(win)}`, rightTxt = isCodex(s) ? (planPct === null ? "—" : `${planPct}%`) : fmt(r.u.in + r.u.out + r.u.cache_write);
               const extras = [
                 { txt: `⚡${cache}%`, el: div().flex_none().child(`⚡${cache}%`) },
-                left !== null && { txt: `~${left > 99 ? "99+" : left}T`, el: div().flex_none().text_color(left <= 10 ? "#b09270" : t.muted).font_bold().child(`~${left > 99 ? "99+" : left}T`) },
-                s.mtime && { txt: age(Date.now() - s.mtime), el: div().flex_none().child(age(Date.now() - s.mtime)) },
               ].filter(Boolean);
               const room = this.width / (settings()?.zoom || 1) - 16 - r.a.depth * 12 - 4 - (r.a.depth > 0 ? 46 : 60) - 16;
               const wOf = (txt, size) => String(txt).length * size * 0.62;
-              let used = wOf(ctxTxt, 11) + wOf(rightTxt, 15) + 8;
+              let used = wOf(ctxTxt, 11) + wOf(rightTxt, 15) + 8 + (at ? 8 + wOf("COMPACT NOW", 11) : 0);
               const keep = extras.filter((x) => { used += 8 + wOf(x.txt, 11); return used <= room; });
               return el
-              .child(div().flex_none().font_bold().text_color(pct >= HIGH ? t.blocked : ink).child(ctxTxt))
+              .child(div().flex_none().font_bold().text_color(at ? LINE_C : ink).child(ctxTxt))
               .child(h_flex().flex_1().min_w(0).gap(8).items_baseline().overflow_hidden().children(keep.map((x) => x.el)))
+              // At or past the line /compact is due: that replaces the turns left.
+              .when(at, (e) => e.child(div().flex_none().text_color(LINE_C).font_bold().child("COMPACT NOW")))
+              .when(!at && left !== null, (e) => e.child(div().flex_none().text_color(left <= 10 ? "#b09270" : t.muted).font_bold().child(`~${left > 99 ? "99+" : left}T`)))
               .when(!isCodex(s), (e) => e.child(div().flex_none().id(`tok-${r.a.address}`).text_size(15).font_black().text_color(t.foreground)
-                .tooltip(this.view === "cost" ? (r.priced ? costTipOf(s, r.est) : "No price for this agent: it reports no cost") : "Tokens (input + output + cache writes) of the selected view").child(rightTxt)))
+                .tooltip("Tokens (input + output + cache writes) of the selected view").child(rightTxt)))
               .when(isCodex(s), (e) => e.child(div().flex_none().id(`plan-${r.a.address}`).text_size(15).font_black().text_color(planPct >= 80 ? t.blocked : t.foreground)
                 .tooltip(`${plan?.type ? plan.type.toUpperCase() + " plan" : "Plan"}: ${planPct ?? "?"}% of the ${plan?.window_min ? Math.round(plan.window_min / 1440) + "-day" : ""} limit used`)
                 .child(planPct === null ? "—" : `${planPct}%`)));
@@ -527,15 +518,17 @@ export default class AgentMetrics extends View {
 
     // Headline, and what each hover card lists (nothing until the first read: no empty cards).
     const working = rows.filter((r) => r.state === "working").length;
-    const headline = loading ? "READING…" : this.error && !this.data ? "READ FAILED" : rows.length === 0 ? "NO AGENTS" : working > 0 ? `${working} WORKING` : "ALL IDLE";
+    const headline = headlineOf({ count: rows.length, working, waiting, loading, failed: Boolean(this.error) && !this.data });
+    // The session cost: nothing until the collector has answered once, no total invented after a failed first read.
+    const cost = loading ? "SESSION …" : this.error && !this.data ? "SESSION —" : costLine(rows.map((r) => r.s ?? null));
     const nm = (r) => r.name.toUpperCase();
     const tokOf = (r) => (r.u ? r.u.in + r.u.out + r.u.cache_write : 0);
     // A session with no window (pi without a models.json entry) sorts after those that have one.
     const ctxPctOf = (s) => { const w = winOf(s); return w === null ? -1 : s.ctx / w; };
-    const costView = this.view === "cost";
     const tips = loading ? {} : {
-      figure: rows.filter((r) => r.s && !(costView && !r.priced)).sort((x, y) => (costView ? y.usd - x.usd : tokOf(y) - tokOf(x)))
-        .map((r) => [nm(r), costView ? moneyOf(r.usd, r.est) : fmt(tokOf(r))]),
+      // Per agent, the tokens of the selected view and the whole session's cost (— when it has no price).
+      figure: rows.filter((r) => r.s).sort((x, y) => tokOf(y) - tokOf(x))
+        .map((r) => [nm(r), `${fmt(tokOf(r))} · session ${r.priced ? moneyOf(r.usd, r.est) : "—"}`]),
       agents: rows.map((r) => [nm(r), label(r)]),
       cache: cs.map((r) => [nm(r), `${Math.round((r.u.cache_read / Math.max(1, r.u.in + r.u.cache_read + r.u.cache_write)) * 100)}%`]),
       ctx: [...cs].sort((x, y) => ctxPctOf(y.s) - ctxPctOf(x.s))
@@ -545,7 +538,7 @@ export default class AgentMetrics extends View {
 
     return v_flex().id("metrics-root").size_full().bg(t.chrome).overflow_hidden()
       .on_size_change((size, cx) => { if (Math.abs(size.width - this.width) > 1) { this.width = size.width; cx.notify(); } })
-      .child(this.hero(t, { space, rows, loading, tips, headline, totalTok, totalUsd, totalEst, cachePct, ctxPct, cfg, needs, waiting, accounts }))
+      .child(this.hero(t, { rows, loading, tips, headline, totalTok, cost, cachePct, ctxPct, cfg, needs }))
       .child(v_flex().id("metrics-list").flex_1().min_h(0).px(8).pb(8).gap(8).overflow_y_scrollbar()
         // A failed read: say so beside the data that is still shown, and retry on the next refresh (or now).
         .when(Boolean(this.error), (el) => el.child(h_flex().flex_none().id("metrics-error").items_center().gap(8).px(8).py(5)
