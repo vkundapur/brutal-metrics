@@ -187,9 +187,9 @@ def scan(path, st, sid=None, events=None):
             d = json.loads(line)
         except Exception:
             continue
-        if system_turn:
+        if system_turn and d.get("type") == "system":
             # the duration Claude Code itself recorded for the turn: it wins over the line timestamps
-            if d.get("type") == "system" and d.get("subtype") == "turn_duration" and not d.get("isSidechain"):
+            if d.get("subtype") == "turn_duration" and not d.get("isSidechain"):
                 turn_recorded(st, d.get("durationMs"))
             continue
         if user:

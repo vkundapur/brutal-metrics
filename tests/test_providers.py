@@ -727,6 +727,12 @@ class TurnTimeTests(unittest.TestCase):
         self.codex_rows(rows)
         self.assertEqual(self.times(self.one(run(self.base)[0], TCX)), (T0, 10_000, 0))
 
+    def test_claude_prompt_reading_turn_duration_still_starts_a_turn(self):
+        second = c_prompt(T0 + 60_000, "u2")
+        second["message"]["content"] = "turn_duration"
+        self.claude_rows([c_prompt(T0, "u1"), c_reply(T0 + 7_000, "m1"), second])
+        self.assertEqual(self.times(self.one(run(self.base)[0], TSID)), (T0 + 60_000, None, 7_000))
+
     def test_stale_cache_entry_is_backfilled(self):
         rows = [c_prompt(T0, "u1"), c_reply(T0 + 10_000, "m1"), c_prompt(T0 + 60_000, "u2"), c_reply(T0 + 65_000, "m2")]
         path = self.claude_rows(rows)
