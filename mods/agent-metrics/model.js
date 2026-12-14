@@ -269,7 +269,8 @@ export function detailRows(d, now) {
     ["CONTEXT", d.win === null ? fmt(d.ctx) : `${fmt(d.ctx)} / ${fmt(d.win)} (${Math.round((d.ctx / d.win) * 100)}%)`],
     ["BASE", `${fmt(d.base)} (system prompt, tools, rules, MCP)`],
     ["CACHE HIT", `${d.cachePct}%`],
-    ["TO COMPACT", d.left === null ? "—" : d.left > 0 ? `~${d.left > 99 ? "99+" : d.left}` : "NOW"],
+    // past the line is a fact of this snapshot; turns left needs a growth history, the line does not
+    ["TO COMPACT", d.win !== null && d.ctx / d.win >= HIGH ? "NOW" : d.left === null ? "—" : `~${d.left > 99 ? "99+" : d.left}`],
     ["TOKENS · SESSION", tok(d.tokens)],
     ["TOKENS · LAST TURN", tok(d.turn)],
     ["TURNS", String(d.turns)],

@@ -52,6 +52,11 @@ test("turnsLeft: null when not growing, else turns until the 80% line", () => {
   assert.equal(M.turnsLeft({ hist: [140_000, 150_000, 170_000], ctx: 170_000 }), 0);
 });
 
+test("detail: NOW at the line even with no growth history", () => {
+  const d = M.detailOf({ ctx: 160_000, window: 200_000, hist: [160_000], in: 0, out: 0, cache_read: 0, cache_write: 0 });
+  assert.equal(Object.fromEntries(M.detailRows(d, 0))["TO COMPACT"], "NOW");
+});
+
 test("barSegments: 20 cells, ceil fill, orange only past the 16th", () => {
   const seg = (ctx, over = {}) => M.barSegments({ ctx, base: 0, window: 200_000, ...over });
   const count = (a, k) => a.filter((x) => x === k).length;
