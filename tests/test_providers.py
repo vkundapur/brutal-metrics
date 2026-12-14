@@ -713,6 +713,18 @@ class TurnTimeTests(unittest.TestCase):
             out = claude.ClaudeProvider().sessions([(root, True)], {"gone": old}, [])
         self.assertEqual([s["session"] for s in out], ["gone"])
 
+    def test_codex_background_turn_and_unnamed_completion_add_no_time(self):
+        beat = cx_task("task_started", T0 + 3_600_000, "bg")
+        beat["payload"]["turn_attribution"] = {"turn_trigger": "automation"}
+        rows = [{"type": "session_meta", "timestamp": iso(T0), "payload": {"id": TCX, "cwd": "/work/proj", "timestamp": iso(T0)}},
+                cx_task("task_started", T0, "t1"),
+                cx_reply(T0 + 10_000),
+                cx_task("task_complete", T0 + 11_000, None, duration_ms=9_000),  # names no turn
+                cx_task("turn_aborted", T0 + 12_000, "t1"),
+                beat, cx_reply(T0 + 3_605_000)]
+        self.codex_rows(rows)
+        self.assertEqual(self.times(self.one(run(self.base)[0], TCX)), (T0, 10_000, 0))
+
     def test_stale_cache_entry_is_backfilled(self):
         rows = [c_prompt(T0, "u1"), c_reply(T0 + 10_000, "m1"), c_prompt(T0 + 60_000, "u2"), c_reply(T0 + 65_000, "m2")]
         path = self.claude_rows(rows)
