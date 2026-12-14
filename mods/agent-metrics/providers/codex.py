@@ -9,16 +9,17 @@ messages arrive).
 import glob, json, os, sys, time
 
 from . import Provider
-from .common import LIVE_S, epoch_ms, hc_message, hook_keys, read_json, sibling_homes
+from .common import LIVE_S, epoch_ms, hc_message, hook_keys, read_json, sibling_homes, turn_act, turn_open, turn_recorded
 
-CODEX_V = "codex1"  # cache layout of a Codex entry
+CODEX_V = "codex3"  # cache layout of a Codex entry
 CODEX_DAYS = 7      # day folders looked at: a thread started earlier than that is not seen
 
 
 def codex_zero():
     return {"v": CODEX_V, "off": 0, "agent": "codex", "id": None, "cwd": None, "started": None, "model": None,
             "tot": [0, 0, 0, 0], "snap": [0, 0, 0, 0], "turns": 0, "tools": 0, "ctx": 0, "base": 0, "hist": [],
-            "tool": None, "window": None, "plan": None}
+            "tool": None, "window": None, "plan": None,
+            "turn_start": None, "turn_ms": None, "run_ms": 0, "turn_id": None, "turn_rec": False, "turn_over": False}
 
 
 def codex_usage(u):
@@ -72,6 +73,17 @@ def scan_codex(path, st, events):
             # a turn the person (or an hc message) started; Codex automations' heartbeats are not prompts
             if ((p.get("turn_attribution") or {}).get("turn_trigger") or "user") == "user":
                 st["snap"] = list(st["tot"])
+                turn_open(st, epoch_ms(d.get("timestamp")))
+                st["turn_id"] = p.get("turn_id")
+                st["turn_over"] = False
+            else:
+                st["turn_over"] = True  # a background turn's records are not the person's turn
+        elif t == "event_msg" and pt == "turn_aborted":
+            st["turn_over"] = True
+        elif t == "event_msg" and pt == "task_complete":
+            # the recorded duration wins over the timestamps; the pair shares its turn_id
+            if p.get("turn_id") == st.get("turn_id"):
+                turn_recorded(st, p.get("duration_ms"))
         elif t == "event_msg" and pt == "token_count":
             info = p.get("info") or {}
             if isinstance(info.get("total_token_usage"), dict):
@@ -96,6 +108,9 @@ def scan_codex(path, st, events):
             ev = hc_message(text, d.get("timestamp"), p.get("id"), st["id"] or "?")
             if ev:
                 events.append(ev)
+        # the turn's last activity: anything the agent logged, not the turn's own bookkeeping
+        if pt not in ("task_started", "task_complete", "turn_aborted") and not st.get("turn_over"):
+            turn_act(st, epoch_ms(d.get("timestamp")))
 
 
 def codex_titles(home):
@@ -173,6 +188,7 @@ class CodexProvider(Provider):
                                         "email": None, "org": "OPENAI"},
                             "in": tot[0], "out": tot[1], "cache_read": tot[2], "cache_write": tot[3],
                             "turn": {"in": turn[0], "out": turn[1], "cr": turn[2], "cw": turn[3], "by": {model: turn}},
+                            "turn_start": st["turn_start"], "turn_ms": st["turn_ms"], "run_ms": st["run_ms"],
                             "turns": st["turns"], "tools": st["tools"], "model": st["model"], "ctx": st["ctx"], "base": st["base"],
                             "hist": st["hist"], "tool": st["tool"], "by_model": {model: list(tot)}, "window": st["window"],
                             "plan": st["plan"], "title": titles.get(st["id"]), "config": config})

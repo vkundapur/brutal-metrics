@@ -9,7 +9,7 @@ so the receiver's transcript says who sent what and when.
 import glob, json, os, sys, time
 
 from . import Provider
-from .common import VERSION, hc_message, hook_keys, mcp_names, posix_path, read_json
+from .common import VERSION, epoch_ms, hc_message, hook_keys, mcp_names, posix_path, read_json, turn_act, turn_open, turn_recorded
 
 HOME = os.path.expanduser("~")
 CLAUDE = os.path.join(HOME, ".claude")
@@ -18,8 +18,22 @@ CLAUDE = os.path.join(HOME, ".claude")
 LONG_PROMPT = {"claude-haiku-5-5": 100_000}
 
 
+_PID_MAX = 2 ** 31 - 1  # pid_t is a 32-bit int: a larger value would make os.kill raise OverflowError
+
+
 def pid_alive(pid):
-    return os.path.exists(f"/proc/{pid}")
+    """Whether a recorded pid is a live process. A record that is not a positive int is not alive."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or not 0 < pid <= _PID_MAX:
+        return False
+    if os.name == "nt":
+        return os.path.exists(f"/proc/{pid}")  # Windows has /proc/<pid> in MSYS; signal 0 there is not a probe
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True  # someone else's process: it exists
+    except OSError:
+        return False  # ProcessLookupError (gone), or another error that means it is not a process of ours
+    return True
 
 
 def transcript_path(root, cwd, sid):
@@ -35,7 +49,8 @@ def transcript_path(root, cwd, sid):
 def zero():
     return {"off": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "turns": 0, "tools": 0,
             "model": None, "ctx": 0, "last_id": None, "last": None, "cost_by_model": {},
-            "base": 0, "hist": [], "tool": None, "title": None, "custom": None,
+            "base": 0, "peak": 0, "hist": [], "tool": None, "title": None, "custom": None,
+            "turn_start": None, "turn_ms": None, "run_ms": 0, "turn_rec": False,
             "turn": {"in": 0, "out": 0, "cr": 0, "cw": 0, "by": {}}, "v": VERSION}
 
 
@@ -123,7 +138,7 @@ def tool_label(c):
 
 
 def scan(path, st, sid=None, events=None):
-    # v6 splits cache writes by TTL (5m/1h), v5 adds the hc message events, v4 the per-turn usage, v3 the session title: an older cache never saw those lines,
+    # v8 adds the peak context (the window stays 1M after a compaction), v7 adds the turn's start and duration (TURN and RUN on the card), v6 splits cache writes by TTL (5m/1h), v5 adds the hc message events, v4 the per-turn usage, v3 the session title: an older cache never saw those lines,
     # so read the transcript again. Events found are appended to `events`.
     if st.get("v") != VERSION:
         acct = st.get("account")
@@ -164,20 +179,33 @@ def scan(path, st, sid=None, events=None):
                     events.append(ev)
             except Exception:
                 pass
-        user = b'"type":"user"' in line and b'"tool_result"' not in line
-        if not user and b'"usage"' not in line and b'"tool_use"' not in line:
+        user = b'"type":"user"' in line
+        system_turn = b'"turn_duration"' in line
+        if not (user or system_turn) and b'"usage"' not in line and b'"tool_use"' not in line:
             continue
         try:
             d = json.loads(line)
         except Exception:
             continue
+        if system_turn and d.get("type") == "system":
+            # the duration Claude Code itself recorded for the turn: it wins over the line timestamps
+            if d.get("subtype") == "turn_duration" and not d.get("isSidechain"):
+                turn_recorded(st, d.get("durationMs"))
+            continue
         if user:
-            if is_prompt(d):  # a new turn starts: its usage is counted from zero
+            if d.get("isSidechain"):
+                continue  # a sub-agent's line is not this session's turn
+            if b'"tool_result"' in line:  # never a prompt, even with a text block beside it
+                turn_act(st, epoch_ms(d.get("timestamp")))  # a tool result is agent activity too
+            elif is_prompt(d):  # a new turn starts: its usage is counted from zero
                 st["turn"] = {"in": 0, "out": 0, "cr": 0, "cw": 0, "by": {}}
+                turn_open(st, epoch_ms(d.get("timestamp")))
             continue
         msg = d.get("message")
         if d.get("type") != "assistant" or not isinstance(msg, dict):
             continue
+        if not d.get("isSidechain"):
+            turn_act(st, epoch_ms(d.get("timestamp")))
         u, mid, model = msg.get("usage"), msg.get("id"), msg.get("model")
         for c in msg.get("content") or []:
             if isinstance(c, dict) and c.get("type") == "tool_use":
@@ -192,6 +220,8 @@ def scan(path, st, sid=None, events=None):
         add(st, u, model, 1)
         st["last_id"], st["last"], st["model"] = mid, [u, model], model
         st["ctx"] = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
+        if not d.get("isSidechain"):
+            st["peak"] = max(st["peak"], st["ctx"])
         if not st["base"]:
             st["base"] = st["ctx"]  # first turn: system prompt, tools, rules, skills, MCP
         if mid and mid == st.get("hist_id") and st["hist"]:
@@ -290,7 +320,13 @@ class ClaudeProvider(Provider):
 
     def sessions(self, roots, cache, found):
         out = []
-        entries = [(root, native, p) for root, native in roots for p in glob.glob(os.path.join(root, "sessions", "*.json"))]
+        # A non-native root that is the native one (macOS passes the same folder as an extra root) would list
+        # every session twice: skip it here, not in the roots list, because other providers find their home
+        # from each root's parent.
+        native_paths = {os.path.realpath(root) for root, native in roots if native}
+        entries = [(root, native, p) for root, native in roots
+                   if native or os.path.realpath(root) not in native_paths
+                   for p in glob.glob(os.path.join(root, "sessions", "*.json"))]
         for root, native, p in entries:
             try:
                 with open(p) as f:
@@ -306,6 +342,8 @@ class ClaudeProvider(Provider):
             if not native and (not tp or time.time() - os.path.getmtime(tp) > 2 * 86400):
                 continue
             st = cache.setdefault(sid, zero())
+            for k, v in zero().items():  # without a transcript, scan() never fills an older entry
+                st.setdefault(k, v)
             mtime = None
             if tp:
                 try:
@@ -319,7 +357,8 @@ class ClaudeProvider(Provider):
             out.append({"agent": "claude", "pid": pid, "account": st.get("account"), "session": sid, "cwd": cwd, "started": s.get("startedAt"),
                         "mtime": mtime, "in": st["in"], "out": st["out"], "cache_read": st["cr"],
                         "cache_write": st["cw"], "turn": st["turn"], "turns": st["turns"], "tools": st["tools"],
-                        "model": st["model"], "ctx": st["ctx"], "base": st["base"], "hist": st["hist"], "tool": st["tool"], "by_model": st["cost_by_model"],
+                        "turn_start": st["turn_start"], "turn_ms": st["turn_ms"], "run_ms": st["run_ms"],
+                        "model": st["model"], "ctx": st["ctx"], "base": st["base"], "peak": st["peak"], "hist": st["hist"], "tool": st["tool"], "by_model": st["cost_by_model"],
                         "title": st.get("custom") or st.get("title"), "config": config_of(native, root, cwd)})
         return out
 

@@ -102,19 +102,25 @@ test("detailOf and detailRows", () => {
     hist: [80_000, 90_000, 100_000], turn: { in: 1, out: 2, cr: 3, cw: 4, by: {} }, config: { plugins: ["p1"], mcp: [], hooks: ["h"] } };
   const d = M.detailOf(s);
   assert.equal(d.win, 200_000);
-  assert.equal(d.left, 10);
+  assert.equal(d.left, 6);
   assert.equal(d.cachePct, 90);
   assert.deepEqual(d.turn, { in: 1, out: 2, cw: 4, cr: 3 });
   const rows = Object.fromEntries(M.detailRows(d, 1000 + 5 * 60_000));
   assert.equal(rows.ACCOUNT, "a@b.c");
   assert.equal(rows.SESSION, "abcdef12");
   assert.equal(rows["CACHE HIT"], "90%");
-  assert.equal(rows["TURNS LEFT"], "~10");
+  assert.equal(rows["TO COMPACT"], "~6");
+  assert.equal("TURNS LEFT" in rows, false);
   assert.equal(rows.STARTED, "5m ago");
   assert.equal(rows.CONFIGURED, "1 plugins · 0 MCP · 1 hooks");
   assert.equal("PLAN USED" in rows, false);
   const codex = M.detailOf({ ...s, agent: "codex", plan: { used: 42.4 } });
   assert.equal(Object.fromEntries(M.detailRows(codex, 0))["PLAN USED"], "42%");
+  // at or past the 80% line /compact is due now, not in N turns
+  const past = M.detailOf({ ...s, ctx: 170_000, hist: [140_000, 150_000, 170_000] });
+  assert.equal(Object.fromEntries(M.detailRows(past, 0))["TO COMPACT"], "NOW");
+  const unknown = M.detailOf({ ...s, agent: "pi", window: null });
+  assert.equal(Object.fromEntries(M.detailRows(unknown, 0))["TO COMPACT"], "—");
 });
 
 // ---- the copies that must stay identical ----

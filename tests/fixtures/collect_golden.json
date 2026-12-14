@@ -75,7 +75,9 @@
    "in": 120013,
    "model": "claude-haiku-5-5",
    "out": 20,
+   "peak": 120000,
    "pid": 4242,
+   "run_ms": 1000,
    "session": "11111111-2222-3333-4444-555555555555",
    "started": 1700000000000,
    "title": "Renamed",
@@ -96,6 +98,8 @@
     "in": 120000,
     "out": 7
    },
+   "turn_ms": null,
+   "turn_start": 1700000003000,
    "turns": 3
   },
   {
@@ -143,6 +147,7 @@
     "used": 12.5,
     "window_min": 300
    },
+   "run_ms": 0,
    "session": "99999999-aaaa-bbbb-cccc-dddddddddddd",
    "started": 1700000000000,
    "title": "Codex thread",
@@ -162,6 +167,8 @@
     "in": 500,
     "out": 70
    },
+   "turn_ms": null,
+   "turn_start": null,
    "turns": 2,
    "window": 258400
   }

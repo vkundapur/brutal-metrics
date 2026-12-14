@@ -1,31 +1,40 @@
 # Brutal Metrics
 
-A [Herdr](https://herdr.dev) layout with a brutalist metrics panel. It shows
+A [Herdr](https://herdr.dev) layout with a card-style metrics panel. It shows
 what each Claude Code, Codex, Grok Build, Antigravity or pi agent in a space is doing: tokens, cache, plan
-use (Codex), and how full its context window is. No financial cost is shown.
+use (Codex), how full its context window is, and what the session costs.
 
 ![Brutal Metrics](preview.png)
 
 ## Features
 
-- **Summary box** at the top of the panel, in compact cells (value over label):
-  - the tokens of the space, with **SESSION**, **LAST TURN** and **COST** tabs, and an info icon (top right) whose hover lists the accounts
-    the sessions run as, so a screenshot of the panel carries no email;
-  - `AGENTS` and `CACHE` (cache reads as a share of all input
-    tokens), all summed over the space;
-  - `CTX MAX`, the fullest context window among the agents (tinted from 80%);
-  - `PLUGINS`, `MCP` and `HOOKS`, the configured items across the agents.
+- **Status panel** at the top, on its own navy background, top to bottom:
+  - **SPACE**, **PROJECT** and **ALL** buttons (the scope switch) on the left and the
+    headline on the right;
+  - the **SESSION** / **LAST TURN** switch at the left, the tokens of the space in the
+    middle, and the session's cost under that figure;
+  - `CACHE` (cache reads as a share of all input tokens), `CTX MAX` (the fullest context
+    window among the agents, tinted from 80%) and `AGENTS`, summed over the space;
+  - one line `N PLUGINS · N MCP · N HOOKS`, the configured items across the agents.
 - **One card per agent**, with sub-agents nested under it:
   - the logo of its agent (Claude Code, Codex, Grok Build, Antigravity or pi) above the terminal code, with the name and model on hover;
-  - a thin 24-segment context bar split into base (system prompt, tools,
-    MCP), conversation and free space;
-  - the context size against the window size, the cache hit rate, an
-    estimate of turns left, and the time since the last turn;
+  - the status badge: `IDLE 4m` / `DONE 4m`, or `WORKING`, `WAITING N`, `NEEDS YOU`;
+  - a thin 20-segment context bar split into base (system prompt, tools,
+    MCP), conversation and free space, with a marker at 80%; the segments past
+    that line are orange;
+  - the context size against the window size, the cache hit rate, and an
+    estimate of turns left before /compact is due (`COMPACT NOW` in orange once
+    it is);
   - the tool the agent is running;
-  - a `/COMPACT` button (one click) and a two-click `/CLEAR` button (on a pi
+  - `TURN 1m12 · RUN 35m` at the left of the buttons: how long the current (or last) user turn has
+    been going, and the turns before it. TURN counts up while the agent works. A time the agent
+    recorded is used as recorded; pi keeps no such record, so its two figures carry `~` (estimated).
+    An unknown time shows nothing.
+  - a `/COMPACT` button (one click, orange once the line is passed) and a two-click `/CLEAR` button (on a pi
     card the two clicks send pi's `/new`, a new session, instead of `/clear`).
 - **Alerts**: when an agent needs you, the panel turns rust and shows a
-  blinking `NEEDS YOU`. A parent waiting on its sub-agents shows `WAITING`.
+  blinking `NEEDS YOU`. The headline counts parents waiting on their sub-agents
+  (`2 WORKING · 1 WAITING`).
 - **Pixel-art avatars**: each agent gets a random sprite, the same in the
   sidebar and in the panel. Active agents' avatars animate, and working agents
   get a moving rainbow border. A second pack, [Mayaloka](#avatar-packs-classic-or-mayaloka),
@@ -87,11 +96,10 @@ Your own layout stays as it is. Press `ctrl-shift-l` to switch back.
 
 ## Scope, loading and errors
 
-- A **play/pause** button (top right, beside the info icon) cycles SESSION, LAST TURN and COST every 8 s; a click on a
-  tab while it plays shows that tab for a full turn of the timer.
-- A **SCOPE** row at the bottom of the summary picks the agents shown, in both the Metrics and the Flow tabs (one shared switch, the Flow tab has its own row of buttons): **SPACE** (the shown space, the
-  default), **PROJECT** (every agent, in any space, whose folder is the focused terminal's)
-  or **ALL**.
+- The **SPACE**, **PROJECT** and **ALL** buttons at the top of the status panel pick the agents
+  shown, in both the Metrics and the Flow tabs (one shared switch, the Flow tab has its own
+  row of buttons): **SPACE** (the shown space, the default), **PROJECT** (every agent, in any
+  space, whose folder is the focused terminal's) or **ALL**.
 - Nothing reads zero until the collector has answered once: the numbers show `…`, cards say
   `READING…`, and an empty list shows pulsing placeholders. If a read fails, the last data
   stays and a red bar says `STALE · READ FAILED: …` with a **RETRY** button; the next
@@ -101,22 +109,24 @@ Your own layout stays as it is. Press `ctrl-shift-l` to switch back.
 
 ## Headline, hover cards and details
 
-- A one-line **headline** tops the summary box: `READING…`, `READ FAILED`, `NO AGENTS`,
-  `N WORKING` or `ALL IDLE`; the blinking `NEEDS YOU` and `WAITING` chips sit beside it.
-- Rest the pointer on a figure for 250 ms for a **hover card**: the big figure lists tokens
-  (or cost) by agent; `AGENTS` the state of each; `CACHE` and `CTX MAX` the figure per agent;
-  `PLUGINS`, `MCP` and `HOOKS` the names.
+- A one-line **headline** tops the status panel: `READING…`, `READ FAILED`, `NO AGENTS`,
+  `N WORKING` (plus `· N WAITING` when a parent waits), `N WAITING` or `ALL IDLE`; the
+  blinking `NEEDS YOU` chip sits beside it.
+- Rest the pointer on a figure for 250 ms for a **hover card**: the big figure lists the tokens
+  of the selected view and the session cost of each agent; `AGENTS` the state of each; `CACHE`
+  and `CTX MAX` the figure per agent; `PLUGINS`, `MCP` and `HOOKS` the names.
 - Click an agent's **name** (Metrics card or Flow node) for its **detail dialog**: model,
-  account, folder, session, context and base, cache hit, turns left, session and last-turn
+  account, folder, session, context and base, cache hit, turns to /compact (or `NOW`), session and last-turn
   tokens, turns, tool calls, last tool, start and last activity, and what is configured.
   Buttons: **ASK STATUS** (types a short status request into the agent), `/COMPACT`,
   **OPEN TERMINAL**, **CLOSE** (Esc too).
 
 ## What the numbers mean
 
-- Two tabs at the top of the box switch the numbers: **SESSION** (the
+- Two tabs at the top of the panel switch the numbers: **SESSION** (the
   default) or **LAST TURN**. They change the big token count and `CACHE`,
-  and the tokens and cache of every card.
+  and the tokens and cache of every card. The session's cost under the token
+  figure does not change: it is always the whole session.
   - Last turn is everything since your last prompt, including the model calls
     and tool loops it triggered. An idle agent keeps showing its last turn,
     and a new prompt starts the count from zero.
@@ -194,12 +204,16 @@ Your own layout stays as it is. Press `ctrl-shift-l` to switch back.
 
 ## Notes
 
-- Cost lives in its own **COST** tab, never in the other two. For Claude it is an estimate:
+- Cost sits under the token figure in both views, prefixed `SESSION`: the whole session's
+  cost of the agents in scope. For Claude it is an estimate:
   what the session's tokens would cost on the Anthropic API at list price (the `PRICES` table
-  in `mods/agent-metrics/main.js`), not what a subscription bills. A model missing from the
-  table is priced as its family's current model and shows with a `~`. pi and Grok Build report
-  their own cost instead, so their cards show it as reported, not estimated. Tokens are input +
-  output + cache writes. `node scripts/test-cost.mjs` checks the math.
+  in `mods/agent-metrics/model.js`), not what a subscription bills. A model missing from the
+  table is priced as its family's current model and the figure shows with a `~`. pi and Grok
+  Build report their own cost instead, so their sessions show it as reported, not estimated.
+  `· PARTIAL` marks a total that leaves an agent out (Codex runs on a plan and Antigravity
+  publishes no price); `—` means no agent in scope has a price. Tokens are input +
+  output + cache writes. The hover card on the figure lists tokens and cost per agent.
+  `node scripts/test-cost.mjs` checks the math.
 - Codex on a ChatGPT plan: its card shows the share of the plan's rate limit used
   in place of the token figure.
 - A terminal is paired only with a session of its own kind: Claude with
@@ -227,7 +241,8 @@ rebuild the layout from scratch.
 `python -I tests/test_collect.py` runs the collector on a synthetic Claude session and Codex thread (the Grok Build, Antigravity and pi providers have their own, `tests/test_providers.py`) and compares it with `tests/fixtures/collect_golden.json`, so a change in how an agent is read shows up as a diff.
 
 `node --test tests/model.test.mjs tests/flow.test.mjs` covers `mods/agent-metrics/model.js` (formatting,
-window, cost, turns left, pairing terminals with sessions, the detail dialog's rows), `scope.js`, and the
+window, cost, segments and turns to /compact, the headline and status labels, pairing terminals with sessions,
+ the detail dialog's rows), `scope.js`, and the
 Flow tab's `feed.js` and `flow.js` (feed state, replies, orchestrator, geometry); it also checks that the
 copies of `avatar.js`, `scope.js`, `avatar-pack.js` and `mayaloka.js` stay identical. `node --test tests/avatar.test.mjs`
 covers the Mayaloka pack data and rules, and renders `avatar.js` (the app's UI modules stubbed in `tests/stubs/`)

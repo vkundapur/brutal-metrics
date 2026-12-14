@@ -2,7 +2,7 @@
 import json, os, re
 from datetime import datetime
 
-VERSION = 6     # cache layout of the Claude entries and of the message events; a change makes them be read again
+VERSION = 8     # cache layout of the Claude entries and of the message events; a change makes them be read again
 LIVE_S = 2 * 86400  # a transcript untouched for longer than this is not a running agent
 SUMMARY_MAX = 60
 # A message delivered by hc: the tag opens the text, possibly inside the wrapper Claude Code puts around long pastes.
@@ -14,6 +14,22 @@ def epoch_ms(iso):
         return int(datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp() * 1000)
     except Exception:
         return None
+
+def turn_open(st, ts):
+    """A new user turn at `ts`: the one before it is closed with the duration it had (none counts as nothing)."""
+    if st.get("turn_start") is not None and st.get("turn_ms") is not None:
+        st["run_ms"] = (st.get("run_ms") or 0) + st["turn_ms"]
+    st["turn_start"], st["turn_ms"], st["turn_rec"] = ts, None, False
+
+def turn_act(st, ts):
+    """An agent activity at `ts`: the open turn lasts from its start to here."""
+    if ts is not None and st.get("turn_start") is not None and not st.get("turn_rec"):
+        st["turn_ms"] = max(0, ts - st["turn_start"])
+
+def turn_recorded(st, ms):
+    """A duration the agent recorded for the open turn wins over the timestamps; a bad one is ignored."""
+    if isinstance(ms, (int, float)) and not isinstance(ms, bool) and ms >= 0:
+        st["turn_ms"], st["turn_rec"] = int(ms), True
 
 
 def hc_message(text, timestamp, line_id, sid):
