@@ -692,6 +692,8 @@ class TurnTimeTests(unittest.TestCase):
         from providers import claude
         lines = [{"type": "assistant", "message": {"id": str(n), "model": "m", "usage": {"input_tokens": n}}}
                  for n in (313000, 133000)]
+        lines.insert(1, {"type": "assistant", "isSidechain": True,  # a sub-agent's context is not this window's
+                         "message": {"id": "s", "model": "m", "usage": {"input_tokens": 900000}}})
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:
             f.write("".join(json.dumps(x, separators=(",", ":")) + "\n" for x in lines))
             f.flush()

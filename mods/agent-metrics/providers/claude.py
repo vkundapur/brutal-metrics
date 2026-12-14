@@ -220,7 +220,8 @@ def scan(path, st, sid=None, events=None):
         add(st, u, model, 1)
         st["last_id"], st["last"], st["model"] = mid, [u, model], model
         st["ctx"] = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
-        st["peak"] = max(st["peak"], st["ctx"])
+        if not d.get("isSidechain"):
+            st["peak"] = max(st["peak"], st["ctx"])
         if not st["base"]:
             st["base"] = st["ctx"]  # first turn: system prompt, tools, rules, skills, MCP
         if mid and mid == st.get("hist_id") and st["hist"]:
