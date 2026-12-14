@@ -529,8 +529,8 @@ export default class AgentMetrics extends View {
     const ctxPctOf = (s) => { const w = winOf(s); return w === null ? -1 : s.ctx / w; };
     const tips = loading ? {} : {
       // Per agent, the tokens of the selected view and the whole session's cost (— when it has no price).
-      figure: rows.filter((r) => r.s).sort((x, y) => tokOf(y) - tokOf(x))
-        .map((r) => [nm(r), `${fmt(tokOf(r))} · session ${r.priced ? moneyOf(r.usd, r.est) : "—"}`]),
+      figure: [...rows].sort((x, y) => tokOf(y) - tokOf(x))
+        .map((r) => [nm(r), `${r.s ? fmt(tokOf(r)) : "—"} · session ${r.priced ? moneyOf(r.usd, r.est) : "—"}`]),
       agents: rows.map((r) => [nm(r), label(r)]),
       cache: cs.map((r) => [nm(r), `${Math.round((r.u.cache_read / Math.max(1, r.u.in + r.u.cache_read + r.u.cache_write)) * 100)}%`]),
       ctx: [...cs].sort((x, y) => ctxPctOf(y.s) - ctxPctOf(x.s))
