@@ -462,7 +462,8 @@ export default class AgentMetrics extends View {
       const timesTxt = times.turn && times.run ? `TURN ${times.turn} · RUN ${times.run}` : null;
       const buttons = wOf("/COMPACT", 10.5) + wOf("CONFIRM?", 10.5) + 2 * (6 * 2 + 2 * 2) + 6;
       const timesFit = Boolean(timesTxt) && room - buttons >= wOf(timesTxt, 9.5) + 12;
-      return h_flex().id(`m-${r.a.address}`).w_full().ml(r.a.depth * 12).relative()
+      // Explicit width (panel minus list padding and indent) + the indent margin: w_full + ml would overflow the right edge and clip.
+      return h_flex().id(`m-${r.a.address}`).w(this.width / (settings()?.zoom || 1) - 16 - r.a.depth * 12).ml(r.a.depth * 12).relative()
         .border(2).border_color(working ? "#00000000" : hot ? c : t.border).bg(hot ? c + "26" : t.surface)
         .child(v_flex().flex_none().self_stretch().w(r.a.depth > 0 ? 46 : 60).pl(2).items_center().pb(4).bg(t.chrome).border_r(2).border_color(hot ? c : t.border)
           .child(div().flex_1().flex().items_center().justify_center()
