@@ -41,7 +41,7 @@
               "id": "agents",
               "type": "block",
               "content": {
-                "mod": "agents-metrics"
+                "mod": "agents-metrics", "props": {"avatars": "mayaloka"}
               },
               "size": {
                 "weight": 1
